@@ -20,7 +20,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/oekit/bootstrap"
+	"github.com/oekit/bootstrap/bootstrap"
 	"github.com/oekit/core/version"
 	"github.com/oekit/logx"
 	"github.com/oekit/logx/shutdown"
