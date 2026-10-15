@@ -3,14 +3,27 @@
 > 应用生命周期引导——统一装配注册发现、NNS、可观测性与优雅关停。
 
 > 项目主页：**https://oekit.github.io/** · 名称由来：**O**pen **E**asy **Kit**（开源 · 易用 · 工具集合）
+> 🤖 AI Agent：本仓规范与硬规则见 [AGENTS.md](AGENTS.md)；机器可读索引见 [llms.txt](https://oekit.github.io/llms.txt)（接口签名以源码为准）。
 
 本仓库是 [ekit](https://git.enjoye.top/enjoydream/ekit)（`git.enjoye.top/enjoydream/ekit` v0.34.0）
-拆分出的独立 Go module，属于 **oekit** oekit（Open Easy Kit）模块矩阵。
+拆分出的独立 Go module，属于 oekit（Open Easy Kit）模块矩阵。
 
 ## 安装
 
 ```bash
 go get github.com/oekit/bootstrap@v0.2.4
+```
+
+## 快速使用
+
+```go
+import "github.com/oekit/bootstrap/bootstrap"
+
+bootstrap.Run(cfg, func(app *bootstrap.App) error {
+    // 装配组件……app.AddResource / app.GoBackground
+    <-app.Context().Done() // ★ 长驻服务必须阻塞
+    return nil
+})
 ```
 
 ## 包清单
