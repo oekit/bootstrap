@@ -15,9 +15,6 @@ jobs:
     uses: oekit/.github/.github/workflows/go-ci.yml@main
     with:
       go-version: '1.24'
-      coverage-threshold: 0
-      test-script: |-
-        go test -race -count=1 ./...
       additional-script: |-
         cd nacos && go build ./... && go test -race -count=1 ./...
         cd ../obs && go build ./... && go test -race -count=1 ./...
