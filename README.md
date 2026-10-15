@@ -14,33 +14,42 @@
 go get github.com/oekit/bootstrap@v0.3.0
 ```
 
-## 快速使用
+## 能做什么
 
-零依赖起步（纯编排壳）：
+- **纯编排壳**：App（ctx/资源注册/后台任务）、信号监听、优雅关闭、WorkerManager——零重依赖
+- **组件化 Bootstrapper**：`Component` 接口 + `WithComponent`/`AddComponent` 注入
+- **嵌套 module 按需引入**：`nacos`（NNS 注册）、`obs`（Prometheus/OTel）
+- **healthz**：K8s 探针（并发探测、总超时、panic 隔离）
+- **失败语义**：组件 Init 失败自动回滚已注册钩子；userFn panic 转 error 不假活
 
+## 使用示例
+
+### 零依赖起步
 ```go
 b, _ := bootstrap.New(bootstrap.WithServiceName("my-service"))
 _ = b.Run(func(app *bootstrap.App) error { return nil })
 ```
-
-Nacos/OTel 按需注入（嵌套 module）：
-
+### 组件注入（Nacos + 可观测性）
 ```go
 import (
-    "github.com/oekit/bootstrap/bootstrap"
     "github.com/oekit/bootstrap/nacos"
     "github.com/oekit/bootstrap/obs"
 )
 
 b, _ := bootstrap.New(
-    bootstrap.WithServiceName(cfg.ServiceName),
-    nacos.WithNNS(cfg.Nacos, cfg.Port, cfg.DepServices), // NNS 注册
-    obs.WithMetrics(), obs.WithTracing(cfg.Tracing),     // 可观测性
+    bootstrap.WithServiceName("my-service"),
+    nacos.WithRequiredNNS(cfg.Nacos, cfg.Port, cfg.DepServices), // 强依赖 fail-fast
+    obs.WithMetrics(),
+    obs.WithTracing(cfg.Tracing),
 )
-_ = b.Run(userFn)
-```
+_ = b.Run(func(app *bootstrap.App) error {
+    app.AddResource("hertz", h.Shutdown) // 关闭逆序执行
+    app.GoBackground("sync", syncLoop)
+    <-app.Context().Done() // ★ 必须阻塞
+    return nil
+})
 
-
+> ⚠️ **阻塞语义**：`Run`/userFn 返回即服务结束——长驻服务必须阻塞在 `<-app.Context().Done()`；**时间关系**：ExitWaitTime > server 最大延迟，且小于 K8s terminationGracePeriod。
 ## 包清单
 
 - \`bootstrap/\` — bootstrap.Run 应用骨架、App（ctx + 资源注册）
