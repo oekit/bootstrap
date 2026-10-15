@@ -3,6 +3,10 @@
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
 
+## [v0.4.0] — 2026-10-15
+
+- **breaking**：删除兼容入口 `Run(Config, fn)` 与 `Config`——统一 `New(opts...).Run(userFn)`
+- `logger` 变量迁至 bootstrapper.go（bootstrap.go 删除）
 ## [v0.3.0] — 2026-10-15
 
 - **breaking**：NNS/Nacos、Prometheus/OTel 组件迁至嵌套 module
