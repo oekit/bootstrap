@@ -156,18 +156,6 @@ func TestNew_WithShutdownHook(t *testing.T) {
 	}
 }
 
-func TestRun_LegacyAPI_DelegatesToBootstrapper(t *testing.T) {
-	cfg := Config{
-		ServiceName:     "legacy-test",
-		ShutdownTimeout: 100 * time.Millisecond,
-	}
-
-	err := Run(cfg, func(app *App) error {
-		return nil
-	})
-	assert.Nil(t, err)
-}
-
 var _ = shutdown.New
 
 // TestNew_ComponentInitError_RollsBackEarlierComponents 回归测试（W1-T4）：

@@ -10,8 +10,11 @@ import (
 	"time"
 
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/logx"
 	"github.com/oekit/logx/shutdown"
 )
+
+var logger = logx.Delegating("bootstrap")
 
 // Bootstrapper 是组件化应用编排器。
 //
