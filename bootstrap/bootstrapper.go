@@ -11,23 +11,18 @@ import (
 
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/logx/shutdown"
-	"github.com/oekit/nns/nns"
-	nacospkg "github.com/oekit/registry/nacos"
-	"github.com/oekit/tracing"
 )
 
 // Bootstrapper 是组件化应用编排器。
 //
-// 通过函数选项配置启动组件，支持按需组合 metrics、tracing、NNS 等能力。
-// 本地开发和测试场景可不添加任何外部依赖组件。
-//
-// 示例：
+// 通过函数选项配置启动组件；重量级集成（Nacos/NNS、Prometheus/OTel）
+// 位于嵌套 module，以 Option 函数形式注入，根包保持零重依赖：
 //
 //	b, err := bootstrap.New(
 //	    bootstrap.WithServiceName("my-service"),
-//	    bootstrap.WithMetrics(),
-//	    bootstrap.WithTracing(tracing.Config{Endpoint: "otel:4317"}),
-//	    bootstrap.WithNNS(nacosCfg, 8080, []string{"dep-service"}),
+//	    nacos.WithNNS(nacosCfg, 8080, deps),   // github.com/oekit/bootstrap/nacos
+//	    obs.WithMetrics(),                     // github.com/oekit/bootstrap/obs
+//	    obs.WithTracing(tracing.Config{...}),
 //	)
 //	if err != nil { log.Fatal(err) }
 //	b.Run(func(app *bootstrap.App) error {
@@ -35,6 +30,8 @@ import (
 //	    app.AddResource("hertz", h.Shutdown)
 //	    return h.Run()
 //	})
+//
+// 本地开发和测试场景可不添加任何外部依赖组件。
 type Bootstrapper struct {
 	serviceName     string
 	shutdownTimeout time.Duration
@@ -54,59 +51,31 @@ func WithShutdownTimeout(d time.Duration) BootstrapperOption {
 	return func(b *Bootstrapper) { b.shutdownTimeout = d }
 }
 
-// WithComponent 添加自定义组件。
-func WithComponent(c Component) BootstrapperOption {
-	return func(b *Bootstrapper) { b.components = append(b.components, c) }
-}
-
-// WithMetrics 添加 Prometheus 指标注册组件。
-// serviceName 在 New() 应用完全部选项后统一回填，与 WithServiceName 的
-// 调用顺序无关。
-func WithMetrics() BootstrapperOption {
-	return func(b *Bootstrapper) {
-		b.components = append(b.components, &MetricsComponent{})
-	}
-}
-
-// WithTracing 添加 OpenTelemetry 追踪组件。
-func WithTracing(cfg tracing.Config) BootstrapperOption {
-	return func(b *Bootstrapper) {
-		b.components = append(b.components, &TracingComponent{Config: cfg})
-	}
-}
-
-// WithNNS 添加 NNS 服务治理组件。
+// WithComponent 添加自定义组件——第三方集成注入的标准入口。
 //
-// nacosCfg 是 Nacos 连接配置，port 是服务注册端口（0 则跳过注册），
-// depServices 是依赖服务列表，nnsOpts 传递给 nns.New。
-func WithNNS(nacosCfg nacospkg.Bootstrap, port int, depServices []string, nnsOpts ...nns.NNSOption) BootstrapperOption {
-	return func(b *Bootstrapper) {
-		b.components = append(b.components, &NNSComponent{
-			NacosCfg:    nacosCfg,
-			Port:        port,
-			DepServices: depServices,
-			NSNOpts:     nnsOpts,
-		})
-	}
+// 实现 Component 接口的任意类型都可通过本方法接入启动编排；
+// 嵌套 module（bootstrap/nacos、bootstrap/obs）的 WithXxx 选项
+// 内部即委托此方法。
+func WithComponent(c Component) BootstrapperOption {
+	return func(b *Bootstrapper) { b.AddComponent(c) }
 }
 
-// WithRequiredNNS 添加 NNS 组件并声明为强依赖：
-// NNS 初始化失败时启动失败（fail-fast），而非默认的告警继续。
-func WithRequiredNNS(nacosCfg nacospkg.Bootstrap, port int, depServices []string, nnsOpts ...nns.NNSOption) BootstrapperOption {
-	return func(b *Bootstrapper) {
-		b.components = append(b.components, &NNSComponent{
-			NacosCfg:    nacosCfg,
-			Port:        port,
-			DepServices: depServices,
-			NSNOpts:     nnsOpts,
-			Required:    true,
-		})
-	}
+// AddComponent 追加启动组件（动态注入）。
+// 导出以支持嵌套 module 与第三方实现注入，与 WithComponent 等价。
+func (b *Bootstrapper) AddComponent(c Component) {
+	b.components = append(b.components, c)
 }
 
 // WithShutdownHook 添加自定义关闭钩子。
 func WithShutdownHook(name string, hook func(ctx context.Context) error) BootstrapperOption {
 	return WithComponent(&ShutdownHookComponent{ComponentName: name, Hook: hook})
+}
+
+// ServiceNameAware 需要感知服务名的组件实现此接口；
+// New() 在应用完全部选项后统一回填（与 WithServiceName 的调用顺序无关）。
+// 嵌套 module 中的组件实现它即可参与回填，根包无需感知具体组件类型。
+type ServiceNameAware interface {
+	SetServiceName(name string)
 }
 
 // New 创建 Bootstrapper 实例。
@@ -120,11 +89,11 @@ func New(opts ...BootstrapperOption) (*Bootstrapper, error) {
 	if b.serviceName == "" {
 		return nil, errors.New("bootstrap: WithServiceName is required")
 	}
-	// 选项全部应用后统一回填组件配置（如 metrics 的 serviceName），
-	// 消除组件对 Bootstrapper 内部字段的指针依赖
+	// 选项全部应用后统一回填组件配置（消除组件对 Bootstrapper 内部
+	// 字段的指针依赖，也与调用顺序解耦）
 	for _, c := range b.components {
-		if mc, ok := c.(*MetricsComponent); ok {
-			mc.ServiceName = b.serviceName
+		if s, ok := c.(ServiceNameAware); ok {
+			s.SetServiceName(b.serviceName)
 		}
 	}
 	return b, nil

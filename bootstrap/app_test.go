@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/oekit/logx/shutdown"
-	"github.com/oekit/registry/nacos"
-	"github.com/oekit/tracing"
 )
 
 // TestApp_Context_NotNil verifies the App exposes a non-nil context.
@@ -270,59 +268,6 @@ func TestApp_GoBackground_PanicRecovered(t *testing.T) {
 		// expected — async.GoSafe recovered the panic, defer ran
 	case <-time.After(time.Second):
 		t.Fatal("panicking goroutine did not exit cleanly")
-	}
-}
-
-// --- Component tests ---
-
-// TestMetricsComponent_NameAndInit verifies MetricsComponent.Name returns
-// "metrics" and Init runs without error.
-func TestMetricsComponent_NameAndInit(t *testing.T) {
-	svcName := "test"
-	c := &MetricsComponent{ServiceName: svcName}
-	if got := c.Name(); got != "metrics" {
-		t.Errorf("expected name 'metrics', got %q", got)
-	}
-
-	mgr := shutdown.New(100 * time.Millisecond)
-	if err := c.Init(context.Background(), nil, mgr); err != nil {
-		t.Errorf("Init: %v", err)
-	}
-}
-
-// TestTracingComponent_EmptyEndpoint_NoOp covers the early-return path
-// when Endpoint is empty — Init must not error AND must not register
-// any shutdown hook.
-func TestTracingComponent_EmptyEndpoint_NoOp(t *testing.T) {
-	c := &TracingComponent{Config: tracing.Config{}} // empty Endpoint
-	mgr := shutdown.New(100 * time.Millisecond)
-
-	if err := c.Init(context.Background(), nil, mgr); err != nil {
-		t.Errorf("Init with empty endpoint: %v", err)
-	}
-	// We can't directly inspect mgr's hooks, but the test confirms
-	// no error — which is the contract.
-}
-
-// TestNNSComponent_EmptyAddr_Skip covers the "nacos addr empty, skip"
-// branch. Init must return nil without doing any I/O.
-func TestNNSComponent_EmptyAddr_Skip(t *testing.T) {
-	c := &NNSComponent{
-		NacosCfg: nacos.Bootstrap{Addr: ""}, // empty
-		Port:     8080,
-	}
-	mgr := shutdown.New(100 * time.Millisecond)
-
-	if err := c.Init(context.Background(), nil, mgr); err != nil {
-		t.Errorf("Init with empty addr: %v", err)
-	}
-}
-
-// TestNNSComponent_Name verifies NNSComponent.Name returns "nns".
-func TestNNSComponent_Name(t *testing.T) {
-	c := &NNSComponent{}
-	if got := c.Name(); got != "nns" {
-		t.Errorf("expected name 'nns', got %q", got)
 	}
 }
 
