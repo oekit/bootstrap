@@ -3,6 +3,13 @@
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
 
+
+## [v0.4.2] — 2026-10-16
+
+- docs: 修正健康检查示例幽灵 API——`healthz.RegisterHealthRoutes`/`healthz.WithHealthCheck`
+  自拆分起从未在本仓存在（RegisterHealthRoutes 是 [hertz](https://github.com/oekit/hertz)
+  health 子包的 API）；示例改为真实用法 `RegisterCheck` + `Handle`
+
 ## [v0.4.0] — 2026-10-15
 
 - **breaking**：删除兼容入口 `Run(Config, fn)` 与 `Config`——统一 `New(opts...).Run(userFn)`

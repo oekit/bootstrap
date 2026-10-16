@@ -40,8 +40,11 @@ bootstrap.Run(cfg, func(app *bootstrap.App) error {
 ```go
 import "github.com/oekit/bootstrap/bootstrap/healthz"
 
-healthz.RegisterHealthRoutes(h, healthz.WithHealthCheck("db", pingDB))
-// 多 check 并发探测、总超时、panic 隔离；全通过 200，任一失败 503 + 详情
+healthz.RegisterCheck("db", pingDB)   // 多 check 并发探测、总超时、panic 隔离
+code, body := healthz.Handle(ctx)      // 全通过 200，任一失败 503 + 详情
+
+// Hertz 服务无需手写 handler：github.com/oekit/hertz 的 health 子包
+// 提供 RegisterHealthRoutes(h)，内部消费本包 Handle
 ```
 
 ## 语义要点
