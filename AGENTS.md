@@ -1,7 +1,7 @@
 # AGENTS.md — oekit/bootstrap
 
 > bootstrap.Run 应用骨架（App ctx + AddResource + GoBackground）+ healthz 健康检查
-> 当前版本：`v0.3.0` · module：`github.com/oekit/bootstrap` · org：[oekit = Open Easy Kit](https://oekit.github.io)
+> 当前版本：`v0.4.2` · module：`github.com/oekit/bootstrap` · org：[oekit = Open Easy Kit](https://oekit.github.io)
 
 ## 本仓包含
 `bootstrap/`、`bootstrap/healthz/`、`nacos/`、`obs/`
