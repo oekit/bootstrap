@@ -35,6 +35,39 @@ bootstrap.Run(cfg, func(app *bootstrap.App) error {
 })
 ```
 
+## attach 模式
+
+`bootstrap.NewApp(mgr *shutdown.Manager)` 是 **attach 模式**入口：只把生命周期
+四阶段挂到调用方的 `shutdown.Manager` 上，**不接管信号与 server**——不调用
+`signal.Notify`、不调用 `h.Spin`，SIGINT/SIGTERM 与服务启停由宿主负责。
+适合宿主已有 `Spin`/`OnShutdown` 生命周期（如 hertz），只想补上「ctx 取消 +
+资源关闭 + 后台任务 drain」的场景：
+
+```go
+teardown := shutdown.New(30 * time.Second)
+app := bootstrap.NewApp(teardown)
+app.GoBackground("outbox", outbox.Run)
+app.AddResource("redis", func(ctx context.Context) error { return rdb.Close() })
+h.OnShutdown = append(h.OnShutdown, func(ctx context.Context) {
+    teardown.Shutdown(ctx)
+})
+h.Spin()
+```
+
+四阶段顺序语义（job 名 `app-lifecycle:{cancel,drain,close,wait}`）：
+
+| 阶段 | 做什么 |
+|---|---|
+| `cancel` | 取消 `app.Context()`，通知 GoBackground 退出 |
+| `drain` | 等待 `Acquire` 中的在途请求（`shutdown.Manager.Drain`） |
+| `close` | 逆序执行 `app.AddResource` 注册的 closer |
+| `wait` | 等待 `app.GoBackground` goroutine 退出（超时可配） |
+
+`shutdown.Manager` 按**注册顺序**执行 job（注册顺序 = 执行顺序）：caller 在
+`NewApp` **之前** `mgr.Add` 的任务先于四阶段执行；在 `NewApp` **之后**
+`mgr.Add` 的任务排到四阶段之后（错过 close 窗口，应用资源请改用
+`AddResource`/`GoBackground`）。
+
 ## 健康检查
 
 ```go

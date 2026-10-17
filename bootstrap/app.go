@@ -35,7 +35,19 @@ type namedCloser struct {
 // defaultWaitTimeout is the default drain timeout for GoBackground goroutines.
 const defaultWaitTimeout = 30 * time.Second
 
-// NewApp 创建应用生命周期管理器。
+// NewApp 创建应用生命周期管理器，挂到调用方传入的 shutdown.Manager 上（attach 模式）。
+//
+// 契约：NewApp 只做生命周期编排，**不接管信号与 server**——不调用
+// signal.Notify、不调用 h.Spin/RunServer；SIGINT/SIGTERM 与服务启停
+// 一律由宿主（如 hertz.Server + OnShutdown）负责，宿主停机回调里再调
+// mgr.Shutdown 即可。
+//
+// 四阶段顺序语义：NewApp 立即向 mgr 注册
+// app-lifecycle:{cancel,drain,close,wait} 四个 job；shutdown.Manager 按
+// **注册顺序**执行，因此调用方在 NewApp **之前** mgr.Add 的任务先于四阶段执行，
+// 在 NewApp **之后** mgr.Add 的任务排在四阶段之后。应用自身资源请用
+// AddResource/GoBackground（分别落在 close / wait 阶段），不要在 NewApp 之后
+// 直接 mgr.Add（会排到 wait 之后，错过 close 窗口）。
 func NewApp(mgr *shutdown.Manager) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{

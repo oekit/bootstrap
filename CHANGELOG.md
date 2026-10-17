@@ -3,6 +3,15 @@
 由 ekit v0.34.0（git.enjoye.top/enjoydream/ekit，冻结维护）拆分而来。所有 notable 变更记录如下。
 
 
+## [Unreleased]
+
+- docs: **attach 模式**文档化（[#1](https://github.com/oekit/bootstrap/issues/1)）——
+  `bootstrap.NewApp(mgr *shutdown.Manager)` 只做生命周期编排、不接管信号与
+  server（不调用 signal.Notify / h.Spin），与宿主 `h.Spin()` + `OnShutdown`
+  协作的示例套路；补全四阶段 `app-lifecycle:{cancel,drain,close,wait}` 相对
+  调用方 `mgr.Add` 的顺序语义（注册顺序 = 执行顺序，NewApp 之前/之后 Add
+  分别排在四阶段前/后；AddResource 在 close 阶段逆序，GoBackground 在 wait
+  阶段被等待）。见 README「attach 模式」、doc.go 与 NewApp godoc
 
 ## [v0.4.2] — 2026-10-16
 
