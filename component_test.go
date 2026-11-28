@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudwego/hertz/pkg/common/test/assert"
 	"github.com/oekit/core/lifecycle"
 )
 
@@ -58,7 +57,9 @@ func TestNew_RequiresServiceName(t *testing.T) {
 
 func TestNew_WithServiceName_Success(t *testing.T) {
 	b, err := New(WithServiceName("test"))
-	assert.Nil(t, err)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if b == nil {
 		t.Fatal("expected non-nil Bootstrapper")
 	}
@@ -75,7 +76,9 @@ func TestNew_WithComponent_Custom(t *testing.T) {
 	)
 
 	err := b.Run(func(app *App) error { return nil })
-	assert.Nil(t, err)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 
 	if mc.initCount != 1 {
 		t.Errorf("expected 1 init call, got %d", mc.initCount)
@@ -133,8 +136,12 @@ func TestNew_LocalMode_NoInfraComponents(t *testing.T) {
 		called = true
 		return nil
 	})
-	assert.Nil(t, err)
-	assert.DeepEqual(t, true, called)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !called {
+		t.Fatal("expected callback to be called")
+	}
 }
 
 func TestNew_WithShutdownHook(t *testing.T) {
