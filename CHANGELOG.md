@@ -2,6 +2,10 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [Unreleased]
+
+- **BREAKING**（refactor）：`WorkerManager.Close` 签名从 `Close()` 改为 `Close(ctx context.Context) error`——对齐 org 生命周期硬规则「组件 Close 统一 `Close(ctx) error` 签名 + sync.Once 幂等」（matrix-tools code_pattern_gate B1，2026-11-28 治理波存量燃尽）。行为注记：关停语义不变（cancel + 无限期 wg.Wait）；入参 ctx 暂不参与有界化（任务关停信号是 manager 构造期自持的 context），有界等待仍走 `CloseTimeout(d)`；重复调用收编进 sync.Once（cancel/wg.Wait 本就幂等，可观察行为与此前一致），返回值恒 nil。迁移：调用点 `wm.Close()` → `wm.Close(context.Background())`（或传业务 ctx）。仓内调用点已同步（含测试）。
+
 ## [v0.8.0] — 2026-11-30
 
 - refactor(app)!: App 第二资源表并入 lifecycle.Manager——治理审计 §三-D4（生命周期双注册表）。App 自带 closers/preClose 第二队列 + 私有执行引擎（−78 行）删除：AddResource/AddResourceTimeout → mgr.AddInPhase(PhaseClose)（LIFO 退卷窗）、AddPreCloseHook → mgr.AddInPhase(PhasePreClose)、ShutdownHookComponent.Late=true / nacos nns-client / obs tracing → PhaseFinal 显式归位——ordering 语义由 core v0.20.0 相位结构承载而非文档补丁。公开 API 签名零变化（导出面 apidiff 干净）；ordering 契约测试全过（钩子先于资源、资源 LIFO、双预算隔离、迟到任务、重入、Late=true、错误/panic 面），三个测试文件从「戳内部」重写为等价公开流。行为注记：晚到钩子由「跳过+ERROR」改为「相位已过尽快执行、绝不静默丢」。依赖 core 地板随迁 v0.20.0、pkg 地板随迁 v0.63.0。关联 PR：bootstrap#324。
