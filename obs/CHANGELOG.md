@@ -2,6 +2,12 @@
 
 由 oekit/bootstrap v0.3.0 拆分而来。
 
+## [v0.2.27] — 2026-11-29
+
+- 跟随 bootstrap v0.7.16 发版（release_train 嵌套 train）（bootstrap#312）
+
+关联问题单：bootstrap#312。
+
 ## [v0.2.26] — 2026-11-12
 
 - 跟随 bootstrap v0.7.8 发版（release_train 嵌套 train）
