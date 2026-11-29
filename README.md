@@ -8,7 +8,7 @@
 ## 安装
 
 ```bash
-go get github.com/oekit/bootstrap@v0.7.16
+go get github.com/oekit/bootstrap@v0.8.0
 ```
 
 ## 这个仓库做什么
