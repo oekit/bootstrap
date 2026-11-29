@@ -78,7 +78,12 @@ func (c *TracingComponent) Init(_ context.Context, _ *bootstrap.App, mgr *lifecy
 	if err != nil {
 		return pkgerrors.Wrapf(err, "tracing init")
 	}
-	mgr.Add("tracing", func(ctx context.Context) error {
+	// exporter shutdown 显式落 PhaseFinal 收尾窗（全部资源关闭与后台排空
+	// 之后——最终 flush 必须看到全部 span 落幕）。资源表并入 Manager 后
+	// （治理审计 §三-D4）不再经普通 mgr.Add 依赖注册时序的隐式排位：
+	// NewApp 之后的 plain Add 落 PhaseDefault（drain 之后、资源关闭之前），
+	// exporter 提前 shutdown 会丢尾部遥测。
+	mgr.AddInPhase(lifecycle.PhaseFinal, "tracing", func(ctx context.Context) error {
 		return provider.Shutdown(ctx)
 	}, 0)
 	if c.Config.Endpoint == "" {

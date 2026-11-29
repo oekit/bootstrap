@@ -11,7 +11,6 @@ import (
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/core/lifecycle"
 	"github.com/oekit/logx"
-	pkgerrors "github.com/oekit/pkg/errors"
 )
 
 // App 是应用生命周期管理器，统一管理资源注册、后台任务和优雅关闭。
@@ -22,20 +21,28 @@ import (
 //	app.AddResource("db", db.Close)
 //	app.GoBackground("poller", func(ctx context.Context) { ... })
 //	// shutdown 时自动按注册逆序关闭所有资源和等待后台任务退出
+//
+// 资源注册表已并入 lifecycle.Manager（治理审计 2026-11-28 §三-D4）：本类型
+// 不再自持第二份资源表——AddResource/AddResourceTimeout/AddPreCloseHook
+// 经 lifecycle.Manager.AddInPhase 注册（资源落 PhaseClose 逆序窗、钩子落
+// PhasePreClose 窗），关停顺序由 Manager 的阶段结构保证，不再靠两份队列间
+// 的文档约定。
 type App struct {
-	mu      sync.Mutex
-	mgr     *lifecycle.Manager
-	closers []namedCloser
-	// preClose 是资源关闭之前的关闭钩子窗（#168）：flush/WAL 摘要/许可证
-	// 释放类钩子需要依赖资源（DB/连接）仍然在位，在 app-lifecycle:close 的
-	// closeAll 之前执行（drain 之后）——此前 WithShutdownHook 的钩子被静默
-	// 排到 app-lifecycle:wait 之后，依赖已关才跑，正是本类型文档点名的反模式。
-	preClose []namedCloser
-	wg       sync.WaitGroup
+	mu  sync.Mutex
+	mgr *lifecycle.Manager
+	wg  sync.WaitGroup
 	// bgRunning 是 GoBackground 的在册 goroutine 计数（#205）：WaitGroup 无
 	// counter，drain 超时告警要兑现 SetWaitTimeout godoc 承诺的「警告仍在
 	// 运行的 goroutine 数量」必须自持计数——锁内与 wg.Add 同窗口加、
 	// goroutine 退出时先减再 wg.Done（告警读到的即「fn 仍在跑」的净数）。
+	//
+	// 为什么不用 Manager 的 Acquire/Release 引用计数替代（治理审计 §三-D4
+	// 评估结论）：二者语义真的不同——refCount 面向**短生命周期请求**
+	// （Acquire/Release 配对，drain 在 drain 阶段、受 SetDrainTimeout 管辖），
+	// bgRunning 面向**长生命周期后台任务**（ctx 取消驱动退出，排空在
+	// PhaseWait 窗、受 SetWaitTimeout 管辖，且超时是「放弃并警告泄漏规模」
+	// 而非「等完」）。计数对象、窗口、超时旋钮、放弃语义四项全不同，合并
+	// 会让两个旋钮互相污染（SetDrainTimeout 影响后台排空），故保留独立计数。
 	bgRunning   atomic.Int64
 	cancel      context.CancelFunc
 	ctx         context.Context
@@ -47,16 +54,6 @@ type App struct {
 	// 「counter 为零时 Wait 运行中发起正 delta Add」这一 sync.WaitGroup
 	// 规则未定义行为的窗口。
 	closing bool
-	// closeDone 在 closeAll 收敛（无剩余 closer 且不再有新增）后置位（#99）：
-	// 此后 AddResource 的 closer 永远不会被调用，注册时打 ERROR 留痕。
-	closeDone bool
-	// preCloseDone 在前置钩子队列收敛（takePreClose 取空）后置位（#186）：
-	// 此后 AddPreCloseHook 的钩子永远不会被执行（runPreCloseHooks 已返回，
-	// 不再有收敛轮次），注册时打 ERROR 留痕——与 closeDone 的 #99 语义对偶。
-	// 置位点与边界严格对齐：钩子队列在 close 阶段先于 closeAll 排空，收敛
-	// （取空返回）前注册的钩子仍会被下一轮 take 补齐执行（drainClosers 的
-	// 收敛语义），收敛后注册的才注定不执行。
-	preCloseDone bool
 
 	readyOnce sync.Once
 	ready     chan struct{} // NewApp 初始化；Ready 时 close 广播
@@ -70,30 +67,26 @@ type App struct {
 	fatalCh  chan error // Run 的唤醒出口；容量 1，首次非 nil 错误投递
 }
 
-type namedCloser struct {
-	name    string
-	closer  func(context.Context) error
-	timeout time.Duration // 独立关闭超时预算（#75）；0 表示不单独限时
-}
-
 // defaultWaitTimeout is the default drain timeout for GoBackground goroutines.
 const defaultWaitTimeout = 30 * time.Second
 
 // ErrAppClosed 在 App 关停序列启动（app-lifecycle:cancel 阶段置 closing，
 // #104）之后调用 GoBackground 时返回（#186）：注册被显式拒绝、fn 不执行。
 //
-// 关停期注册的统一纪律（#186，三类 API 一套口径——此前 GoBackground 拒绝
-// 无返回值、AddPreCloseHook 完全静默、AddResourceTimeout 打 ERROR，三套
-// 纪律互相不一致）：
+// 关停期注册的统一纪律（#186 建立时的三类 API 分叉，经资源表并入 Manager
+// 后收敛为两类——「入队但注定不执行」面不复存在）：
 //
 //   - 「注册即被拒」面（动作注定不发生、不留任何状态）：返回包装本哨兵的
 //     错误并打 Warn 日志——GoBackground（本错误），对齐 WorkerManager 的
-//     ErrManagerClosed（AddTicker/AddOnce 同款 Warn + 哨兵错误）；
-//   - 「照常入队但注定不执行」面（受 #99 收敛语义约束，closer/钩子仍被
-//     记录）：注册时打 ERROR 留痕——AddResourceTimeout（closeDone，#99）
-//     与 AddPreCloseHook（preCloseDone，#186）同口径；
-//   - 三条 godoc（GoBackground / AddResourceTimeout / AddPreCloseHook）
-//     交叉引用本纪律；errors.Is(err, ErrAppClosed) 可判定拒绝。
+//     ErrManagerClosed（AddTicker/AddOnce 同款 Warn + 哨兵错误）；拒绝的
+//     结构性理由保留（#104）：关停窗口内的 wg.Add（正 delta）与 timedWait
+//     的 wg.Wait 并发是 sync.WaitGroup 规则的未定义形态；
+//   - 「照常入队」面（资源 closer / 前置钩子）：经 Manager.AddInPhase 入队
+//     后由 Manager 的收敛语义兜底——关停进行中注册的任务不被静默漏调
+//     （core#116 口径），所属阶段未轮到按位次补齐、已过阶段尽早补跑，
+//     结果进日志与 mgr.Errors()。不再存在「照常入队但注定不执行 + 打
+//     ERROR」的旧 #99/#186 面；
+//   - errors.Is(err, ErrAppClosed) 可判定 GoBackground 的拒绝。
 var ErrAppClosed = errors.New("bootstrap: app is shutting down")
 
 // NewApp 创建应用生命周期管理器，挂到调用方传入的 lifecycle.Manager 上（attach 模式）。
@@ -103,12 +96,23 @@ var ErrAppClosed = errors.New("bootstrap: app is shutting down")
 // 一律由宿主（如 hertz.Server + OnShutdown）负责，宿主停机回调里再调
 // mgr.Shutdown 即可。
 //
-// 四阶段顺序语义：NewApp 立即向 mgr 注册
-// app-lifecycle:{cancel,drain,close,wait} 四个 job；lifecycle.Manager 按
-// **注册顺序**执行，因此调用方在 NewApp **之前** mgr.Add 的任务先于四阶段执行，
-// 在 NewApp **之后** mgr.Add 的任务排在四阶段之后。应用自身资源请用
-// AddResource/GoBackground（分别落在 close / wait 阶段），不要在 NewApp 之后
-// 直接 mgr.Add（会排到 wait 之后，错过 close 窗口）。
+// 关停窗口语义（治理审计 §三-D4：顺序由结构保证，不再靠文档约定）：NewApp
+// 向 mgr 注册 app-lifecycle:{cancel,drain,wait} 三个编排 job——cancel/drain
+// 落 PhaseDefault（普通任务窗，与调用方自己 mgr.Add 的任务一起按注册序执行，
+// 先于一切显式阶段任务），wait 落 PhaseWait（后台排空窗）。应用自身的资源
+// 与钩子不经编排 job，直接以阶段任务入队：AddPreCloseHook 落
+// lifecycle.PhasePreClose（资源关闭前的钩子窗，#168），AddResource/
+// AddResourceTimeout 落 lifecycle.PhaseClose（资源关闭窗，注册逆序释放）。
+// Manager 按阶段序执行：Default → PreClose → Close → Wait → Final，因此
+// 完整关停序为：
+//
+//	cancel/drain 等普通任务 → 前置钩子 → 资源逆序关闭 → 后台排空 → 收尾窗
+//
+// 调用方在 NewApp **之前** mgr.Add 的任务先于 cancel 执行（同窗注册序靠前）；
+// 在 NewApp **之后** mgr.Add 的任务落在 drain 之后、前置钩子之前（仍
+// PhaseDefault，注册序靠后）。需要「资源关闭中/之后」窗口的任务显式用
+// mgr.AddInPhase（如 ShutdownHookComponent 的 Late=true 落 PhaseFinal），
+// 不再依赖注册时序的隐式排位。
 func NewApp(mgr *lifecycle.Manager) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{
@@ -120,8 +124,8 @@ func NewApp(mgr *lifecycle.Manager) *App {
 		fatalCh:     make(chan error, 1),
 	}
 
-	// 四个阶段独立注册，按注册顺序依次执行。
-	// 拆开后每个 phase 独立超时、独立日志，用户也可在中间插入自定义 job。
+	// 编排 job 独立注册：cancel/drain 每个 job 独立超时、独立日志；资源与
+	// 钩子不经编排 job（各自以阶段任务入队，见类型文档）。
 	mgr.Add("app-lifecycle:cancel", func(_ context.Context) error {
 		// 先关闸（closing）再 cancel（#104）：观察到 ctx.Done 的任意代码
 		// 路径里，GoBackground 的注册闸必已关闭。
@@ -145,19 +149,12 @@ func NewApp(mgr *lifecycle.Manager) *App {
 		mgr.Drain(ctx)
 		return nil
 	}, -1)
-	mgr.Add("app-lifecycle:close", func(ctx context.Context) error {
-		// #168：前置关闭钩子先于资源关闭执行（flush/WAL/许可证类钩子的
-		// 依赖资源此刻仍在位）；钩子错误与资源关闭错误同口径聚合上抛。
-		hookErr := a.runPreCloseHooks(ctx)
-		closeErr := a.closeAll(ctx) // #80：错误进 shutdownErrs，经 Run 上抛
-		return errors.Join(hookErr, closeErr)
-	}, 0)
 	// wait job 不设预算（timeout < 0，Manager 的「显式无超时」语义）：
 	// drain 时长只由 SetWaitTimeout 管辖（#134）——若用 Manager 默认预算
 	// （timeout=0 ⇒ WithShutdownTimeout，默认 10s），SetWaitTimeout(0) 的
 	// 「无限等待」乃至默认 30s drain 都会被静默砍到 10s，且无任何报错。
 	// ctx 仍作为显式中止信号传播（调用方 Shutdown(ctx) 取消时放弃等待）。
-	mgr.Add("app-lifecycle:wait", func(ctx context.Context) error {
+	mgr.AddInPhase(lifecycle.PhaseWait, "app-lifecycle:wait", func(ctx context.Context) error {
 		a.timedWait(ctx)
 		return nil
 	}, -1)
@@ -189,140 +186,87 @@ func (a *App) IsReady() bool { return a.readyFlag.Load() }
 // AddResource 注册需要在关闭时释放的资源。
 // name 用于日志标识，closer 是关闭函数。
 //
-// closer 在 close 阶段按注册逆序执行，无独立超时预算（受 Manager 的
-// close job 超时约束）。需要逐资源预算隔离（防止单个资源卡死吃光后续
+// closer 以阶段任务入队（lifecycle.PhaseClose）：资源关闭窗内按**注册逆序**
+// 执行（后注册的资源先释放，顺序由 Manager 的阶段结构保证，见 App 类型
+// 文档），无独立超时预算（受 Manager 默认预算约束，Bootstrapper 下即
+// WithShutdownTimeout）。需要逐资源预算隔离（防止单个资源卡死吃光后续
 // 清理预算）时用 AddResourceTimeout（#75）。
 //
-// 关停边界（#99）：关闭序列启动后（close 阶段收敛循环结束前）注册的
-// closer 仍会被执行；close 阶段已结束后注册的 closer 永远不会执行
-// （打 ERROR 留痕）。
+// 关停边界（Manager 收敛语义，core#116 口径）：关闭序列进行中注册的
+// closer 不会被静默漏调——PhaseClose 窗未轮到时按位次在本窗补齐（晚注册
+// 者逆序位次最新，紧随当前任务执行），窗已过时尽早补跑，结果进日志与
+// mgr.Errors()（经 Run 上抛，#80 链路）。
 func (a *App) AddResource(name string, closer func(context.Context) error) {
 	a.AddResourceTimeout(name, 0, closer)
 }
 
 // AddResourceTimeout 注册需要在关闭时释放的资源，并为其设置独立的关闭
-// 超时预算 timeout（#75）——App 用户直接获得 core/lifecycle.Manager 的
-// per-job 预算隔离语义，不必再手写 Manager↔App 适配层。
+// 超时预算 timeout（#75）。资源表并入 lifecycle.Manager 后（治理审计
+// 2026-11-28 §三-D4），逐资源预算隔离即 Manager 的原生 per-job 预算，
+// 不再有 App 侧适配层（#178 指认的「Manager 增加逆序/分组执行选项」落地）。
 //
 // 预算语义（对齐 Manager 的 per-job 超时）：
-//   - 预算完全独立（#135）：从 Background 派生，不与 close 阶段共享预算，
-//     也不被 close job 的预算（WithShutdownTimeout，默认 10s）封顶——
-//     timeout 大于 WithShutdownTimeout 时完整生效（文档示例「outbox 排空
-//     20s」在默认配置下成立）。代价是 close 阶段总时长可能超过
-//     WithShutdownTimeout（逐资源预算隔离 #75 的既定语义：总时长上界 =
-//     各资源预算之和）。调用方 Shutdown ctx 的取消同样不截断预算化
-//     closer；无独立预算的 closer（AddResource）仍受 close job 预算约束。
-//   - 前序资源的耗时不会挤占本资源的预算。典型场景（octopus 停机编排）：
+//   - 逐资源完全独立：每个预算化资源是 Manager 的一个独立任务，前序资源
+//     的耗时/超预算不会挤占本资源的预算。典型场景（octopus 停机编排）：
 //     outbox 排空 20s / otel 摘除 10s / nns 注销 10s 三阶段独立预算——
 //     共享预算时 outbox 卡住会吃光 nns 注销的预算，产生「已注册但永不
 //     反注册」的幽灵实例。
-//   - 超时是协作式的：到点时 closer 收到已取消的 ctx，错误经 close 阶段
-//     聚合上抛（#80）；不感知 ctx 的 closer 无法被强杀，仍会阻塞 close 阶段。
-//   - timeout <= 0 表示不单独限时（等同 AddResource）。
+//   - 预算自持（#135，与 Manager 原生任务的刻意分歧保留）：timeout > 0 时
+//     预算从 Background 自派生（detachedBudgetCloser），调用方 Shutdown
+//     ctx 的取消不截断本资源；timeout <= 0 时不单独限时，受 Manager 默认
+//     预算约束（Bootstrapper 下即 WithShutdownTimeout，默认 10s），与
+//     Manager 原生任务同口径（含父 ctx 取消传播）。资源关闭窗的总时长
+//     上界 = 各资源预算之和（逐资源隔离的既定语义）。
+//   - 超时是协作式的：到点时 closer 收到已取消的 ctx，错误经 Manager
+//     记账（mgr.Errors()）并经 Bootstrapper.Run 上抛（#80）；不感知 ctx
+//     的 closer 无法被强杀，仍会阻塞资源关闭窗。
 //
-// 关停边界（#99）：关闭序列启动后（close 阶段收敛循环结束前）注册的
-// closer 仍会被执行；close 阶段已结束后注册的 closer 永远不会执行
-// （打 ERROR 留痕；#186 统一纪律见 ErrAppClosed——「照常入队但注定
-// 不执行」面打 ERROR，硬拒绝面 GoBackground 返回 ErrAppClosed）。
+// 关停边界：同 AddResource（Manager 收敛语义，core#116 口径）。
 func (a *App) AddResourceTimeout(name string, timeout time.Duration, closer func(context.Context) error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.closeDone {
-		logger.Error("resource added after close phase completed; its closer will never run",
-			"resource", name)
+	if timeout > 0 {
+		// #135：预算自持。Manager 任务本身不设预算（-1），预算由包装器从
+		// Background 自派生——Manager 原生任务的父 ctx 取消传播（AfterFunc）
+		// 因此对本资源不生效，保留独立预算「不被调用方取消截断」的既定
+		// 契约（钉子：TestApp_AddResourceTimeout_AlignsDetachedBudget）。
+		a.mgr.AddInPhase(lifecycle.PhaseClose, name, detachedBudgetCloser(timeout, closer), -1)
+		return
 	}
-	a.closers = append(a.closers, namedCloser{name: name, closer: closer, timeout: timeout})
+	a.mgr.AddInPhase(lifecycle.PhaseClose, name, closer, 0)
+}
+
+// detachedBudgetCloser 包装预算化 closer（#135 预算自持）：丢弃 Manager
+// 传入的 job ctx（其取消源是调用方 Shutdown ctx 与 Manager 级预算），从
+// Background 自派生独立预算——关闭窗内其它资源的耗时/超预算与调用方取消
+// 都不得截断本资源。panic 隔离与错误记账仍由 Manager 的 per-job 机制承担
+// （对齐 core/lifecycle.Manager.runCloser 的隔离粒度，#178）。
+func detachedBudgetCloser(timeout time.Duration, closer func(context.Context) error) func(context.Context) error {
+	return func(_ context.Context) error {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		return closer(ctx)
+	}
 }
 
 // AddPreCloseHook 注册「资源关闭之前」执行的关闭钩子（#168）。
 //
-// 执行窗口：app-lifecycle:close 阶段开始处——drain（进行中请求排空）之后、
-// closeAll（AddResource 资源逆序关闭）之前。面向 flush 指标/写 WAL 摘要/
-// 释放许可证这类「依赖资源必须仍在位」的收尾逻辑：它晚于普通 mgr.Add 注册的
-// job（那会排到 app-lifecycle:wait 之后、资源已关），早于资源关闭。
+// 执行窗口：lifecycle.PhasePreClose 阶段任务（Manager 阶段结构保证）——
+// drain（进行中请求排空）之后、PhaseClose 资源逆序关闭之前。面向 flush
+// 指标/写 WAL 摘要/释放许可证这类「依赖资源必须仍在位」的收尾逻辑。
 //
-// 语义：按注册顺序执行；每个钩子 panic 隔离（转错误后继续后续钩子）；
-// 钩子错误与资源关闭错误同口径聚合进关停错误（#80 的上抛链路）。无独立
-// 超时预算，受 close 阶段预算（WithShutdownTimeout）约束——需要逐钩子
-// 预算时用 AddResourceTimeout 并自己编排。
+// 语义：按注册顺序执行；panic 隔离与错误记账由 Manager 的 per-job 机制
+// 承担（错误进 mgr.Errors()，经 Bootstrapper.Run 上抛，#80 链路）。受
+// Manager 默认预算约束（Bootstrapper 下即 WithShutdownTimeout）——需要
+// 逐钩子预算时用 AddResourceTimeout 并自己编排。
 //
-// GoBackground 后台任务的排空在 wait 阶段（其后）——钩子执行时后台任务
-// 可能仍在收尾，钩子里访问「后台任务共写的共享状态」需自行同步。
+// GoBackground 后台任务的排空在 PhaseWait 窗（其后）——钩子执行时后台
+// 任务可能仍在收尾，钩子里访问「后台任务共写的共享状态」需自行同步。
 //
-// 关停边界（#186）：钩子队列收敛（close 阶段的 runPreCloseHooks 取空返回，
-// preCloseDone 置位）之后注册的钩子永远不会被执行（不再有收敛轮次），
-// 注册时打 ERROR 留痕——与 AddResourceTimeout 的 closeDone 同口径（统一
-// 纪律见 ErrAppClosed）。收敛前（含 close 阶段进行中）注册的钩子仍会被
-// 下一轮 take 补齐执行（drainClosers 的收敛语义，#99 同款）。
+// 关停边界（Manager 收敛语义，core#116 口径）：关停进行中注册的钩子不被
+// 静默漏调——PhasePreClose 窗未轮到时按位次补齐；窗已过（资源关闭已开始）
+// 则尽早补跑。注意补跑时依赖资源可能已部分关闭，flush 类钩子应在启动期
+// 注册，运行期注册是兜底而非契约。
 func (a *App) AddPreCloseHook(name string, hook func(ctx context.Context) error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.preCloseDone {
-		logger.Error("pre-close hook added after close phase completed; it will never run",
-			"hook", name)
-	}
-	a.preClose = append(a.preClose, namedCloser{name: name, closer: hook, timeout: 0})
-}
-
-// runPreCloseHooks 按注册顺序执行前置关闭钩子，单钩子 panic 隔离，
-// 错误聚合返回（与 closeAll 同口径，进 shutdownErrs 经 Run 上抛）。
-// 收敛循环（#99 同款纪律）：钩子执行期间新注册的钩子在下一轮被补齐
-// 执行——「锁内取队首→解锁执行→再检查是否有新增」，直到取空。
-// 执行引擎与 closeAll 单源于 drainClosers（#177）：本函数只提供 FIFO 取向
-// （takePreClose）与钩子口径的日志文案。
-func (a *App) runPreCloseHooks(ctx context.Context) error {
-	return drainClosers(ctx, a.takePreClose, "hook", "pre-close hook failed", "pre-close hook done")
-}
-
-// takePreClose 锁内取队首前置钩子（FIFO：按注册顺序执行），取空时置
-// preCloseDone（#186：此后 AddPreCloseHook 的钩子永远不会执行）并返回 false。
-// 「锁内取、锁外执行」纪律（#102）由调用方 drainClosers 保证。
-func (a *App) takePreClose() (namedCloser, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.preClose) == 0 {
-		a.preCloseDone = true
-		return namedCloser{}, false
-	}
-	h := a.preClose[0]
-	a.preClose = a.preClose[1:]
-	return h, true
-}
-
-// takeCloser 锁内取队尾资源 closer（LIFO：注册逆序执行）；取空时置
-// closeDone（#99：此后 AddResource 的 closer 永远不会执行）并返回 false。
-func (a *App) takeCloser() (namedCloser, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.closers) == 0 {
-		a.closeDone = true
-		return namedCloser{}, false
-	}
-	c := a.closers[len(a.closers)-1]
-	a.closers = a.closers[:len(a.closers)-1]
-	return c, true
-}
-
-// drainClosers 收敛循环执行 closer 的单源引擎（#177）：runPreCloseHooks（FIFO）
-// 与 closeAll（LIFO）此前各写一份「锁内取队首/队尾→解锁执行→失败 ERROR 留痕
-// 并聚合、成功 Info」骨架，仅取向与日志文案不同。take 在锁内取下一个待执行
-// closer（false = 队列取空，收敛返回——#99 收敛语义与 take 实现方的置位职责
-// 由其文档约定）；错误统一 fmt.Errorf("%s: %w", name) 聚合（errors.Join 返回，
-// 经 #80 链路上抛），失败/成功日志口径（failMsg/okMsg/kindKey）由调用方给定。
-func drainClosers(ctx context.Context, take func() (namedCloser, bool), kindKey, failMsg, okMsg string) error {
-	var errs []error
-	for {
-		c, ok := take()
-		if !ok {
-			return errors.Join(errs...)
-		}
-		if err := runCloserWithBudget(ctx, c); err != nil {
-			logger.Error(failMsg, kindKey, c.name, logx.ErrKey, err)
-			errs = append(errs, pkgerrors.Wrapf(err, "%s", c.name))
-		} else {
-			logger.Info(okMsg, kindKey, c.name)
-		}
-	}
+	a.mgr.AddInPhase(lifecycle.PhasePreClose, name, hook, 0)
 }
 
 // GoBackground 启动一个带 panic recovery 的后台 goroutine。
@@ -455,60 +399,10 @@ func (a *App) timedWait(ctx context.Context) {
 	}
 }
 
-// closeAll 逆序执行资源关闭并聚合错误（#80）：错误经返回值进 lifecycle.Manager
-// 的 shutdownErrs（app-lifecycle:close job 返回它）⇒ Bootstrapper.Run 上抛 ⇒
-// 进程退出码反映关停质量——此前只 logger.Error 后继续，资源关闭失败（DB flush
-// 未落盘、连接未优雅断开）时退出码仍为 0，「带着未落盘数据退出」在滚动发版
-// 门禁 / K8s preStop 对账的部署链路上不可见。逐条日志保留（定位哪个资源）。
-//
-// 锁纪律（#102/#99，对齐 core/lifecycle.Manager.Shutdown 的「锁内取、锁外执行」
-// 范式）：closeAll 全程**不持锁执行 closer**——closer 内回调
-// AddResource/AddResourceTimeout/SetWaitTimeout（同锁；常见写法：某资源的
-// Close 里注册后续清理、更新 drain 预算）不再死锁挂死整个关停序列。
-// 收敛循环（#99）：每轮「加锁取队尾 closer→解锁执行→再检查是否有新增」，
-// 直到无剩余 closer——关闭序列启动后注册的 closer（如 nns-deregister 恰在
-// 关停竞态窗口完成 nnsc.Register 后才 AddResource）也会被执行，不再产生
-// 「已注册但永不反注册」的注册中心幽灵实例（此前只能靠 nacos ephemeral
-// 心跳超时兜底，数十秒窗口内流量打向已停止的 server）。
-// 执行引擎与 runPreCloseHooks 单源于 drainClosers（#177）：本函数只提供
-// LIFO 取向（takeCloser，含取空置 closeDone 的 #99 置位职责）与资源口径
-// 的日志文案。
-func (a *App) closeAll(ctx context.Context) error {
-	return drainClosers(ctx, a.takeCloser, "resource", "close resource failed", "resource closed")
-}
-
-// runCloserWithBudget 执行单个 closer：独立超时预算 + panic 隔离 + 预算
-// 切片（#75）。语义对齐 core/lifecycle.Manager.runCloser 的隔离粒度。
-//
-// 与 core/lifecycle.Manager.runCloser 的关系（#178）：后者是本执行器的规范
-// 原型（同为「timeout>0 时从 Background 派生独立预算 + defer recover 转
-// err」），差异仅 Manager 多带父 ctx 的 AfterFunc 取消传播——而 App 的预算化
-// closer 恰恰**要求**不挂 parent 取消（#135）。Manager 的 runCloser 未导出，
-// 且 App 受注册逆序（LIFO）约束无法直接委托 mgr.Add 执行——治本方案
-// （Manager.Add 增加逆序/分组执行选项）属 core 仓射程；本仓保留此私有单源，
-// 对齐性由 TestRunCloserWithBudget_AlignsManagerSemantics 钉住（panic 身份、
-// 预算自持、透传三分支）。
-//
-// timeout <= 0 时不设独立预算，直接透传 close 阶段的 ctx（受 close job
-// 预算约束）。timeout > 0 时预算完全自持（#135）：仅从 Background 派生，
-// 不挂 parent 的取消传播——close job 的预算（WithShutdownTimeout，默认
-// 10s）与调用方 Shutdown ctx 的取消都不得截断本资源，否则「独立预算」被
-// close job 预算静默封顶（文档的「outbox 排空 20s」示例在默认配置下不
-// 成立）。预算化 closer 的唯一中止源是自身 timeout 到点与 closer 的协作
-// 退出；前序资源的耗时同样不得挤占本资源的预算（Background 派生保证）。
-//
-// panic 隔离（#132，对齐 Manager 的 per-closer recover）：某资源 Close 在
-// 停机竞态下 panic 时转为错误（closeAll 会再包上资源名）并继续逆序链上
-// 的后续 closer——panic 冲出循环会让其后全部反注册/flush 被跳过，留下
-// closeAll 要消灭的注册中心幽灵实例。panic 值经 pkg/errors.Recovered 收编
-// （#182 单源）：panic(err) 的 error 身份不丢（errors.Is/As 可穿透），
-// 栈与类型信息在场。
-func runCloserWithBudget(parent context.Context, c namedCloser) (err error) {
-	defer pkgerrors.RecoverTo(&err)()
-	if c.timeout <= 0 {
-		return c.closer(parent)
-	}
-	jobCtx, cancel := context.WithTimeout(context.Background(), c.timeout)
-	defer cancel()
-	return c.closer(jobCtx)
-}
+// closeAll / runPreCloseHooks / takeCloser / takePreClose / drainClosers /
+// runCloserWithBudget 已随资源表并入 lifecycle.Manager 删除（治理审计
+// 2026-11-28 §三-D4）：资源与钩子以阶段任务入队（PhaseClose 逆序窗 /
+// PhasePreClose 钩子窗），执行引擎（逆序取向、收敛补齐、逐任务 panic 隔离、
+// per-job 预算、错误进 shutdownErrs）单源于 core/lifecycle.Manager——
+// 本仓不再保留平行实现。预算自持的刻意分歧（#135）由 detachedBudgetCloser
+// 承载；对齐性钉子见 app_align_test.go。

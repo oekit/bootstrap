@@ -38,7 +38,8 @@
 // # attach 模式（NewApp）
 //
 // bootstrap.NewApp(mgr *lifecycle.Manager)（github.com/oekit/core/lifecycle）
-// 是 **attach 模式**入口：只把 app-lifecycle 四阶段挂到调用方的
+// 是 **attach 模式**入口：只把生命周期编排（cancel/drain/wait 编排 job）挂到
+// 调用方的
 // lifecycle.Manager 上，**不接管信号与
 // server**——不调用 signal.Notify、不调用 h.Spin，SIGINT/SIGTERM 与服务
 // 启停由宿主负责。适合宿主已有 Spin/OnShutdown 生命周期（如 hertz），
@@ -53,9 +54,20 @@
 //	})
 //	h.Spin()
 //
-// 四阶段 job 名为 app-lifecycle:{cancel,drain,close,wait}，按注册顺序在
-// mgr.Shutdown 时执行；caller 自己 mgr.Add 的任务同样按注册顺序插入：
-// NewApp 之前 Add 的排在四阶段前，之后 Add 的排在四阶段后。AddResource
-// 的 closer 在 close 阶段逆序释放；GoBackground 的 goroutine 在 wait 阶段
-// 被等待退出。
+// 关停窗口语义（治理审计 2026-11-28 §三-D4：资源表已并入 lifecycle.Manager，
+// 顺序由 Manager 的阶段结构保证，不再靠注册时序的文档约定）：NewApp 向 mgr
+// 注册 app-lifecycle:{cancel,drain,wait} 编排 job（cancel/drain 落
+// PhaseDefault 普通任务窗、wait 落 PhaseWait 后台排空窗）；应用自身的资源
+// 与钩子不经编排 job，以阶段任务入队——AddPreCloseHook 落 PhasePreClose
+// 钩子窗、AddResource/AddResourceTimeout 落 PhaseClose 资源关闭窗（注册
+// 逆序释放）、GoBackground 的 goroutine 在 PhaseWait 窗被等待退出。Manager
+// 按 Phase 序执行：Default → PreClose → Close → Wait → Final，完整关停序为：
+//
+//	cancel/drain 等普通任务 → 前置钩子 → 资源逆序关闭 → 后台排空 → 收尾窗
+//
+// caller 自己 mgr.Add 的任务落 PhaseDefault 普通任务窗：NewApp 之前 Add 的
+// 排在 cancel 之前，之后 Add 的排在 drain 之后、前置钩子之前。需要更晚窗口
+// （资源关闭中/全部关闭之后）的任务显式用 mgr.AddInPhase（Lifecycle 的
+// PhaseClose/PhaseWait/PhaseFinal），ShutdownHookComponent 的 Late=true 即
+// 落 PhaseFinal。
 package bootstrap

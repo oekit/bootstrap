@@ -68,10 +68,10 @@ bootstrap **不接管 listener 创建/收养**；自备 listener 时也可不经
 ## attach 模式
 
 `bootstrap.NewApp(mgr *lifecycle.Manager)`（`github.com/oekit/core/lifecycle`）是
-**attach 模式**入口：只把生命周期四阶段挂到调用方的 `lifecycle.Manager` 上，
-**不接管信号与 server**——不调用 `signal.Notify`、不调用 `h.Spin`，SIGINT/SIGTERM
-与服务启停由宿主负责。适合宿主已有 `Spin`/`OnShutdown` 生命周期（如 hertz），
-只想补上「ctx 取消 + 资源关闭 + 后台任务 drain」的场景：
+**attach 模式**入口：只把生命周期编排（cancel/drain/wait 编排 job）挂到调用方的
+`lifecycle.Manager` 上，**不接管信号与 server**——不调用 `signal.Notify`、不调用
+`h.Spin`，SIGINT/SIGTERM 与服务启停由宿主负责。适合宿主已有 `Spin`/`OnShutdown`
+生命周期（如 hertz），只想补上「ctx 取消 + 资源关闭 + 后台任务 drain」的场景：
 
 ```go
 teardown := lifecycle.New(30 * time.Second)
@@ -84,19 +84,21 @@ h.OnShutdown = append(h.OnShutdown, func(ctx context.Context) {
 h.Spin()
 ```
 
-四阶段顺序语义（job 名 `app-lifecycle:{cancel,drain,close,wait}`）：
+关停窗口语义（资源表已并入 `lifecycle.Manager`，治理审计 2026-11-28 §三-D4：
+顺序由 Manager 的**阶段结构**保证，core/lifecycle 的 `Phase` 有序枚举）：
 
-| 阶段 | 做什么 |
+| 窗口（Phase 序） | 做什么 |
 |---|---|
-| `cancel` | 取消 `app.Context()`，通知 GoBackground 退出 |
-| `drain` | 等待 `Acquire` 中的在途请求（`lifecycle.Manager.Drain`） |
-| `close` | 逆序执行 `app.AddResource` 注册的 closer |
-| `wait` | 等待 `app.GoBackground` goroutine 退出（超时可配） |
+| `PhaseDefault`（普通任务窗） | `app-lifecycle:cancel`（取消 `app.Context()`）、`app-lifecycle:drain`（`Manager.Drain` 等在途请求）与 caller 自己 `mgr.Add` 的任务（注册序） |
+| `PhasePreClose`（钩子窗） | `AddPreCloseHook` 注册的前置钩子，按注册序（flush 类，依赖资源仍在位） |
+| `PhaseClose`（资源关闭窗） | `AddResource`/`AddResourceTimeout` 的 closer，按**注册逆序**释放 |
+| `PhaseWait`（后台排空窗） | `app-lifecycle:wait`：等待 `GoBackground` goroutine 退出（超时可配） |
+| `PhaseFinal`（收尾窗） | 全部关闭与排空之后的最后一步（如 `ShutdownHookComponent` 的 `Late=true`、nns 客户端断连、tracing exporter flush） |
 
-`lifecycle.Manager` 按**注册顺序**执行 job（注册顺序 = 执行顺序）：caller 在
-`NewApp` **之前** `mgr.Add` 的任务先于四阶段执行；在 `NewApp` **之后**
-`mgr.Add` 的任务排到四阶段之后（错过 close 窗口，应用资源请改用
-`AddResource`/`GoBackground`）。
+caller 自己 `mgr.Add` 的任务落 `PhaseDefault`：`NewApp` **之前** Add 的排在
+cancel 之前；**之后** Add 的排在 drain 之后、钩子窗之前。需要更晚窗口的任务
+显式用 `mgr.AddInPhase`（`PhaseClose`/`PhaseWait`/`PhaseFinal`），不再依赖
+注册时序的隐式排位。
 
 ## 健康检查
 
