@@ -2,6 +2,12 @@
 
 由 oekit/bootstrap v0.3.0 拆分而来。
 
+## [v0.2.28] — 2026-11-30
+
+- chore(deps): pkg 地板 v0.62.0 → v0.63.0（pkg#626 SSE 心跳配置读回单源面随发）。与 bootstrap v0.8.0（App-registry-merge，bootstrap#324）、nacos v0.3.27（nnsnacos.New 缝迁移，bootstrap/nacos#325）同 train。
+
+关联问题单：bootstrap#324。
+
 ## [v0.2.27] — 2026-11-29
 
 - 跟随 bootstrap v0.7.16 发版（release_train 嵌套 train）（bootstrap#312）

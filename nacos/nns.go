@@ -38,6 +38,7 @@ import (
 	"github.com/oekit/core/lifecycle"
 	"github.com/oekit/logx"
 	nns "github.com/oekit/nns"
+	nnsnacos "github.com/oekit/nns/nacos"
 	pkgerrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/registry"
 	nacospkg "github.com/oekit/registry/nacos"
@@ -158,9 +159,11 @@ type nnsClient interface {
 	Close(ctx context.Context) error
 }
 
-// newNNSClient 是 nns.New 的测试缝。
+// newNNSClient 是 nnsnacos.New 的测试缝（bootstrap/nacos#325：nns.New 自
+// nns v0.12.0 起迁入嵌套模块 github.com/oekit/nns/nacos——唯一焊点，改一行
+// 即完成迁移；缝签名不变，nns.NNSOption 留 nns 根包，测试替换零改动）。
 var newNNSClient = func(cfg nacospkg.Bootstrap, opts ...nns.NNSOption) nnsClient {
-	return nns.New(cfg, opts...)
+	return nnsnacos.New(cfg, opts...)
 }
 
 // Init 初始化 NNS 客户端；服务注册延迟到 app.Ready() 之后（nacos/v0.3.0 起，
