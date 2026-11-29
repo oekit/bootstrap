@@ -2,6 +2,24 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [obs/v0.2.27] — 2026-11-29
+
+- chore(test): 测试断言换 stdlib——摘除对 cloudwego/hertz 的 test-only 依赖（#312）——应用引导仓为一个 assert 助手背整套 HTTP 框架模块图（#37 重依赖纪律测试版）；go.mod 零 cloudwego，嵌套 nacos/obs go.sum 随模块图重 tidy。嵌套 nacos v0.3.26 含 nns v0.11.0 Close(ctx) 消费方迁移（接口/关停钩子/测试 fake，关停 error 上抛 lifecycle 不再吞）。同 train obs v0.2.27（地板连带）。
+
+关联问题单：bootstrap#312。
+
+## [nacos/v0.3.26] — 2026-11-29
+
+- chore(test): 测试断言换 stdlib——摘除对 cloudwego/hertz 的 test-only 依赖（#312）——应用引导仓为一个 assert 助手背整套 HTTP 框架模块图（#37 重依赖纪律测试版）；go.mod 零 cloudwego，嵌套 nacos/obs go.sum 随模块图重 tidy。嵌套 nacos v0.3.26 含 nns v0.11.0 Close(ctx) 消费方迁移（接口/关停钩子/测试 fake，关停 error 上抛 lifecycle 不再吞）。同 train obs v0.2.27（地板连带）。
+
+关联问题单：bootstrap#312。
+
+## [v0.7.16] — 2026-11-29
+
+- chore(test): 测试断言换 stdlib——摘除对 cloudwego/hertz 的 test-only 依赖（#312）——应用引导仓为一个 assert 助手背整套 HTTP 框架模块图（#37 重依赖纪律测试版）；go.mod 零 cloudwego，嵌套 nacos/obs go.sum 随模块图重 tidy。嵌套 nacos v0.3.26 含 nns v0.11.0 Close(ctx) 消费方迁移（接口/关停钩子/测试 fake，关停 error 上抛 lifecycle 不再吞）。同 train obs v0.2.27（地板连带）。
+
+关联问题单：bootstrap#312。
+
 ## [v0.7.15] — 2026-11-23
 
 - build: 依赖地板对齐（矩阵地板波次）——新地板：github.com/oekit/concurrency v0.40.0 github.com/oekit/core v0.18.0 github.com/oekit/logx v0.12.1 github.com/oekit/pkg v0.60.0 。零行为变化；已发布产物的 go.mod 地板此前滞后于矩阵登记版本，本版把新地板焊进已发布产物。
