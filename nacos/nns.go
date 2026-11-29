@@ -265,8 +265,12 @@ func (c *NNSComponent) Init(ctx context.Context, app *bootstrap.App, mgr *lifecy
 		})
 	}
 
-	// 3. 客户端关闭挂关停尾部
-	mgr.Add("nns-client", func(ctx context.Context) error {
+	// 3. 客户端关闭挂关停尾部：显式落 PhaseFinal 收尾窗（全部资源关闭与
+	// 后台排空之后——nns 客户端是注册中心的连接面，必须最后断）。资源表
+	// 并入 Manager 后（治理审计 §三-D4）不再经普通 mgr.Add 依赖注册时序的
+	// 隐式排位：NewApp 之后的 plain Add 落 PhaseDefault（drain 之后、资源
+	// 关闭之前），客户端过早断连会让尾部反注册/日志上报失去注册面。
+	mgr.AddInPhase(lifecycle.PhaseFinal, "nns-client", func(ctx context.Context) error {
 		return nnsc.Close(ctx)
 	}, 0)
 

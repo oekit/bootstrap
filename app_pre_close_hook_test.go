@@ -1,96 +1,38 @@
 package bootstrap
 
+// AddPreCloseHook 关停边界的回归测试（资源表并入 lifecycle.Manager 后重写，
+// 治理审计 2026-11-28 §三-D4）：钩子以 lifecycle.PhasePreClose 阶段任务入队，
+// 执行引擎单源于 Manager——旧 #186 的「队列收敛后注册 = 永不执行 + 打
+// ERROR」面不复存在，代之以 Manager 的收敛语义（core#116 口径）：关停进行
+// 中注册的钩子不被静默漏调，窗未轮到按位次补齐、窗已过尽早补跑。
 import (
 	"context"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/oekit/core/lifecycle"
-	"github.com/oekit/logx"
 )
 
-// logCapture 是捕获日志的 logx.Logger 测试替身（#186）：记录 Error 级别
-// 消息，供「迟注册的钩子必须打 ERROR 留痕」这类断言使用。
-type logCapture struct {
-	mu   sync.Mutex
-	errs []string
-}
-
-func (c *logCapture) addErr(msg string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.errs = append(c.errs, msg)
-}
-
-func (c *logCapture) containsSubstring(sub string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, m := range c.errs {
-		if strings.Contains(m, sub) {
-			return true
-		}
-	}
-	return false
-}
-
-// 以下方法满足 logx.Logger 接口（非 Error 方法本测试用不到，空实现）。
-func (c *logCapture) Debug(string, ...any)                     {}
-func (c *logCapture) Info(string, ...any)                      {}
-func (c *logCapture) Warn(string, ...any)                      {}
-func (c *logCapture) Error(msg string, _ ...any)               { c.addErr(msg) }
-func (c *logCapture) Debugf(string, ...any)                    {}
-func (c *logCapture) Infof(string, ...any)                     {}
-func (c *logCapture) Warnf(string, ...any)                     {}
-func (c *logCapture) Errorf(f string, _ ...any)                { c.addErr(f) }
-func (c *logCapture) CtxDebug(context.Context, string, ...any) {}
-func (c *logCapture) CtxInfo(context.Context, string, ...any)  {}
-func (c *logCapture) CtxWarn(context.Context, string, ...any)  {}
-func (c *logCapture) CtxError(_ context.Context, msg string, _ ...any) {
-	c.addErr(msg)
-}
-func (c *logCapture) CtxDebugf(context.Context, string, ...any) {}
-func (c *logCapture) CtxInfof(context.Context, string, ...any)  {}
-func (c *logCapture) CtxWarnf(context.Context, string, ...any)  {}
-func (c *logCapture) CtxErrorf(_ context.Context, f string, _ ...any) {
-	c.addErr(f)
-}
-
-// LoggerBuilder 面：链式派生对测试无意义，原样返回自身（logx.Delegating
-// 解析后会对默认实现包 component attr——WithAttrs 返回自身才能保住捕获面）。
-func (c *logCapture) WithCtx(context.Context) logx.Logger { return c }
-func (c *logCapture) WithService(string) logx.Logger      { return c }
-func (c *logCapture) WithAttrs(...logx.Attr) logx.Logger  { return c }
-func (c *logCapture) WithGroup(string) logx.Logger        { return c }
-func (c *logCapture) SetLevel(logx.Level)                 {}
-
-// swapCaptureLogger 临时把全局默认 logger 换成捕获替身，返回还原函数。
-// bootstrap 包的 logger 是 logx.Delegating(...)：每次调用解析 logx.Default()，
-// 替换全局默认实现即可捕获日志。
-func swapCaptureLogger(t *testing.T) *logCapture {
-	t.Helper()
-	cap := &logCapture{}
-	prev := logx.Default()
-	logx.SetDefault(cap)
-	t.Cleanup(func() { logx.SetDefault(prev) })
-	return cap
-}
-
-// TestApp_AddPreCloseHookAfterDrainLogsERROR 钉住 #186：前置钩子队列收敛
-// （close 阶段的 runPreCloseHooks 取空返回）之后注册的钩子永远不会被执行，
-// 注册时必须打 ERROR 留痕——此前 AddPreCloseHook 对该窗口完全静默，与
-// AddResourceTimeout 的 closeDone ERROR 口径（#99）不一致。
-func TestApp_AddPreCloseHookAfterDrainLogsERROR(t *testing.T) {
+// TestApp_AddPreCloseHook_BeforeResources 钉住 #168 的窗口契约（结构面）：
+// 前置钩子按注册顺序执行、且都在资源关闭之前（drain 之后）——flush 型钩子
+// 的依赖资源此刻仍在位。
+func TestApp_AddPreCloseHook_BeforeResources(t *testing.T) {
 	mgr := lifecycle.New(2 * time.Second)
 	app := NewApp(mgr)
 
-	// 一个正常钩子：收敛前注册，照常执行（收敛语义不受影响）。
-	earlyRan := false
-	app.AddPreCloseHook("early", func(context.Context) error {
-		earlyRan = true
-		return nil
-	})
+	var mu sync.Mutex
+	var order []string
+	record := func(e string) {
+		mu.Lock()
+		order = append(order, e)
+		mu.Unlock()
+	}
+
+	app.AddPreCloseHook("hook-1", func(context.Context) error { record("hook-1"); return nil })
+	app.AddPreCloseHook("hook-2", func(context.Context) error { record("hook-2"); return nil })
+	app.AddResource("res-1", func(context.Context) error { record("res-1"); return nil })
+	app.AddResource("res-2", func(context.Context) error { record("res-2"); return nil })
 
 	done := make(chan struct{})
 	go func() {
@@ -102,38 +44,33 @@ func TestApp_AddPreCloseHookAfterDrainLogsERROR(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("shutdown 挂死")
 	}
-	if !earlyRan {
-		t.Fatal("收敛前注册的钩子应照常执行（#168 收敛语义）")
-	}
-	if !app.preCloseDone {
-		t.Fatal("钩子队列收敛后 preCloseDone 应置位（#186）")
-	}
 
-	// 收敛后注册：永不执行，注册时必须打 ERROR 留痕。
-	cap := swapCaptureLogger(t)
-	lateRan := false
-	app.AddPreCloseHook("late", func(context.Context) error {
-		lateRan = true
-		return nil
-	})
-	if lateRan {
-		t.Fatal("收敛后注册的钩子不应被执行")
+	// 钩子 FIFO（注册序）+ 资源 LIFO（注册逆序），且钩子全部先于资源。
+	want := []string{"hook-1", "hook-2", "res-2", "res-1"}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != len(want) {
+		t.Fatalf("执行序 = %v, want %v", order, want)
 	}
-	if !cap.containsSubstring("pre-close hook added after close phase completed") {
-		t.Fatalf("迟注册的钩子应打 ERROR 留痕（#186），captured: %v", cap.errs)
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("执行序 = %v, want %v（#168：钩子必须先于资源关闭且按注册序）", order, want)
+		}
 	}
 }
 
-// TestApp_AddPreCloseHookDuringClosePhaseStillRuns 钉住收敛边界（#186）：
-// 钩子执行期间新注册的钩子仍会被下一轮 take 补齐执行（drainClosers 收敛
-// 语义），preCloseDone 不置位、不打 ERROR——「注定不执行」的判定边界是
-// 收敛完成，而非 close 阶段开始。
-func TestApp_AddPreCloseHookDuringClosePhaseStillRuns(t *testing.T) {
+// TestApp_AddPreCloseHook_DuringHookExecutionStillRuns 钉住收敛语义（原
+// TestApp_AddPreCloseHookDuringClosePhaseStillRuns 的结构化重写）：钩子执行
+// 期间新注册的钩子被 Manager 收敛补齐执行（PhasePreClose 窗未轮到按位次
+// 补齐），不静默漏调。
+func TestApp_AddPreCloseHook_DuringHookExecutionStillRuns(t *testing.T) {
 	mgr := lifecycle.New(2 * time.Second)
 	app := NewApp(mgr)
 
 	firstStarted := make(chan struct{})
 	releaseFirst := make(chan struct{})
+	var secondRan bool
+	var mu sync.Mutex
 	app.AddPreCloseHook("first", func(context.Context) error {
 		close(firstStarted)
 		<-releaseFirst
@@ -141,13 +78,17 @@ func TestApp_AddPreCloseHookDuringClosePhaseStillRuns(t *testing.T) {
 	})
 
 	go func() {
-		// 第二个钩子在第一个钩子执行期间（close 阶段进行中）注册。
+		// 第二个钩子在第一个钩子执行期间（钩子窗进行中）注册。
 		<-firstStarted
-		app.AddPreCloseHook("second", func(context.Context) error { return nil })
+		app.AddPreCloseHook("second", func(context.Context) error {
+			mu.Lock()
+			secondRan = true
+			mu.Unlock()
+			return nil
+		})
 		close(releaseFirst)
 	}()
 
-	cap := swapCaptureLogger(t)
 	done := make(chan struct{})
 	go func() {
 		mgr.Shutdown(context.Background())
@@ -156,13 +97,64 @@ func TestApp_AddPreCloseHookDuringClosePhaseStillRuns(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
-		t.Fatal("shutdown 挂死：close 阶段进行中的钩子注册应被收敛轮次补齐")
+		t.Fatal("shutdown 挂死：钩子窗进行中的钩子注册应被收敛轮次补齐")
 	}
-	if cap.containsSubstring("pre-close hook added after close phase completed") {
-		t.Fatalf("close 阶段进行中注册的钩子会被执行，不应打 ERROR：captured %v", cap.errs)
+	mu.Lock()
+	defer mu.Unlock()
+	if !secondRan {
+		t.Fatal("钩子窗进行中注册的钩子被漏调（Manager 收敛语义回归）")
 	}
-	if app.preCloseDone && len(app.preClose) != 0 {
-		// 收敛后 preClose 队列必然已取空；此处钉住「second 在收敛前入队」。
-		t.Fatal("close 阶段进行中注册的钩子应在收敛前入队执行")
+}
+
+// TestApp_AddPreCloseHook_RegisteredDuringCloseRunsASAP 钉住并入后的新语义
+// （原 #186「窗过即永不执行 + ERROR」面的替代）：资源关闭已开始后注册的
+// 钩子按「尽早补跑」执行——Manager 不静默丢任务（core#116），代价是补跑
+// 时依赖资源可能已部分关闭（godoc 已声明运行期注册是兜底而非契约）。
+// 结构钉子：补跑点在「注册它的资源 closer 完成」之后、下一个资源 closer
+// 之前（PhasePreClose 序位仍高于 PhaseClose 剩余任务）。
+func TestApp_AddPreCloseHook_RegisteredDuringCloseRunsASAP(t *testing.T) {
+	mgr := lifecycle.New(2 * time.Second)
+	app := NewApp(mgr)
+
+	var mu sync.Mutex
+	var order []string
+	record := func(e string) {
+		mu.Lock()
+		order = append(order, e)
+		mu.Unlock()
+	}
+
+	app.AddPreCloseHook("early", func(context.Context) error { record("early"); return nil })
+	// 注册序 [res-1, res-2] ⇒ LIFO 执行 res-2 → res-1；late 在 res-1 执行
+	// 期内注册（此时 PreClose 窗已过、Close 窗进行中）。
+	app.AddResource("res-1", func(context.Context) error {
+		record("res-1")
+		app.AddPreCloseHook("late", func(context.Context) error { record("late"); return nil })
+		return nil
+	})
+	app.AddResource("res-2", func(context.Context) error { record("res-2"); return nil })
+
+	done := make(chan struct{})
+	go func() {
+		mgr.Shutdown(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown 挂死")
+	}
+
+	// late 必须被执行（不静默漏调），且紧跟 res-1、先于其后的任务。
+	want := []string{"early", "res-2", "res-1", "late"}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != len(want) {
+		t.Fatalf("执行序 = %v, want %v", order, want)
+	}
+	for i := range want {
+		if order[i] != want[i] {
+			t.Fatalf("执行序 = %v, want %v（窗过注册的钩子应尽早补跑、不静默漏调）", order, want)
+		}
 	}
 }

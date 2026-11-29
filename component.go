@@ -25,15 +25,16 @@ type Component interface {
 //
 // 阶段位（#168）：默认注册为**前置关闭钩子**（App.AddPreCloseHook）——在
 // drain 之后、AddResource 资源关闭之前执行，flush/WAL 摘要/许可证释放类
-// 钩子的依赖资源（DB/连接）此刻仍在位。此前钩子经 mgr.Add 落到
-// app-lifecycle:wait 之后（资源已全部关闭），flush 在依赖已关后才跑，
-// 是 App 文档自己点名的反模式；需要旧的「全部关闭之后」窗口时置
-// Late=true（钩子排在 app-lifecycle 四阶段之后执行）。
+// 钩子的依赖资源（DB/连接）此刻仍在位。需要「全部关闭之后」窗口时置
+// Late=true（钩子显式落 lifecycle.PhaseFinal 收尾窗）。
 type ShutdownHookComponent struct {
 	ComponentName string
 	Hook          func(ctx context.Context) error
-	// Late 置 true 时钩子经 mgr.Add 注册，排到 app-lifecycle:wait 之后
-	// （全部资源关闭与后台排空之后）执行；缺省 false = 前置关闭钩子。
+	// Late 置 true 时钩子显式落 lifecycle.PhaseFinal（收尾窗：全部资源
+	// 关闭与后台排空之后）执行；缺省 false = 前置关闭钩子。资源表并入
+	// Manager 后（治理审计 §三-D4）不再经普通 mgr.Add 依赖注册时序的隐式
+	// 排位——NewApp 之后的 plain Add 落 PhaseDefault（drain 之后、钩子窗
+	// 之前），不再是「全部关闭之后」的旧位置。
 	Late bool
 }
 
@@ -46,10 +47,10 @@ func (c *ShutdownHookComponent) Name() string {
 }
 
 // Init 注册关闭钩子：缺省挂前置钩子窗（资源关闭之前，#168）；
-// Late=true 时保持旧位置（mgr.Add，四阶段之后）。
+// Late=true 时显式落 PhaseFinal 收尾窗（资源关闭与后台排空之后）。
 func (c *ShutdownHookComponent) Init(_ context.Context, app *App, mgr *lifecycle.Manager) error {
 	if c.Late {
-		mgr.Add(c.Name(), c.Hook, 0)
+		mgr.AddInPhase(lifecycle.PhaseFinal, c.Name(), c.Hook, 0)
 		return nil
 	}
 	app.AddPreCloseHook(c.Name(), c.Hook)

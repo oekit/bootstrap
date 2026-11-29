@@ -2,8 +2,8 @@ package bootstrap
 
 // WithShutdownHook 阶段位与启动回滚错误面的回归测试（#168 + #169）：
 //   - #168：缺省关闭钩子是前置钩子（drain 之后、资源关闭之前执行——flush
-//     型钩子的依赖资源仍在位）；Late=true 才落到旧位置（四阶段之后）；
-//     钩子错误进关停错误上抛链路；
+//     型钩子的依赖资源仍在位）；Late=true 显式落 PhaseFinal 收尾窗（全部
+//     资源关闭与后台排空之后）；钩子错误进关停错误上抛链路；
 //   - #169：启动失败回滚（组件 Init 失败 / beforeServe 失败）的回滚期关停
 //     错误并入 Run 返回值，与 #80 正常关停面同口径——不再只进日志。
 import (
@@ -77,7 +77,7 @@ func TestWithShutdownHook_RunsBeforeResourceClose(t *testing.T) {
 }
 
 // TestShutdownHookComponent_LateRunsAfterEverything 钉住 Late=true 的
-// 显式晚窗：钩子排在全部资源关闭与后台排空之后（旧位置的显式回归）。
+// 显式晚窗（PhaseFinal）：钩子排在全部资源关闭与后台排空之后。
 func TestShutdownHookComponent_LateRunsAfterEverything(t *testing.T) {
 	rec := &recorder{}
 	b, err := New(

@@ -36,7 +36,7 @@ func TestApp_Context_CancelledOnShutdown(t *testing.T) {
 	mgr := lifecycle.New(500 * time.Millisecond)
 	app := NewApp(mgr)
 
-	// Trigger shutdown — runs the three app-lifecycle jobs (cancel, close, wait).
+	// Trigger shutdown — runs the app-lifecycle orchestration jobs (cancel/drain/wait).
 	_ = app // suppress unused warning
 
 	// Use a goroutine + timer to wait for cancellation.
@@ -147,8 +147,9 @@ func TestApp_GoBackground_RunsAndExitsOnContextCancel(t *testing.T) {
 // TestApp_GoBackground_ServerExitsOnResourceClose verifies the shutdown
 // ordering fix: a GoBackground goroutine that only exits when its
 // associated resource closer is called (simulating h.Run / svr.Run)
-// must not deadlock. The app-lifecycle hook calls closeAll before
-// wg.Wait, so the server's Shutdown triggers Run to return.
+// must not deadlock. The resource-close window (PhaseClose) runs before
+// the goroutine drain (PhaseWait), so the server's Shutdown triggers Run
+// to return.
 func TestApp_GoBackground_ServerExitsOnResourceClose(t *testing.T) {
 	mgr := lifecycle.New(500 * time.Millisecond)
 	app := NewApp(mgr)
@@ -300,7 +301,7 @@ func TestShutdownHookComponent_CustomName(t *testing.T) {
 
 // TestShutdownHookComponent_Init_RegistersHook verifies Init registers the
 // hook as a pre-close hook (default, #168): it fires during shutdown before
-// resource closers, not after the four app-lifecycle phases.
+// resource closers (PhasePreClose window, not a late window).
 func TestShutdownHookComponent_Init_RegistersHook(t *testing.T) {
 	called := atomic.Bool{}
 	c := &ShutdownHookComponent{
@@ -322,8 +323,9 @@ func TestShutdownHookComponent_Init_RegistersHook(t *testing.T) {
 }
 
 // TestShutdownHookComponent_Init_LateRegistersWithManager verifies Late=true
-// keeps the legacy placement: hook registered via mgr.Add, running after the
-// four app-lifecycle phases (resources already closed).
+// keeps the legacy placement: hook registered explicitly into the PhaseFinal
+// window via the Manager, running after resources are closed and background
+// tasks drained.
 func TestShutdownHookComponent_Init_LateRegistersWithManager(t *testing.T) {
 	called := atomic.Bool{}
 	c := &ShutdownHookComponent{

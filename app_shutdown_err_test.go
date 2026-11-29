@@ -11,23 +11,28 @@ import (
 	"github.com/oekit/core/lifecycle"
 )
 
-// TestCloseAll_AggregatesErrors 钉住 #80（单元面）：资源关闭失败的错误必须被
-// closeAll 聚合返回——不再只打日志后丢弃。
-func TestCloseAll_AggregatesErrors(t *testing.T) {
-	a := NewApp(lifecycle.New(2 * time.Second))
+// TestApp_ResourceCloseErrors_Aggregated 钉住 #80（单元面，资源表并入
+// Manager 后经合并链路重写）：资源关闭失败的错误必须进 mgr.Errors()（经
+// Run 上抛，退出码可感知）——不再只打日志后丢弃；错误带资源名、errors.Is
+// 可辨原始哨兵。
+func TestApp_ResourceCloseErrors_Aggregated(t *testing.T) {
+	mgr := lifecycle.New(2 * time.Second)
+	app := NewApp(mgr)
 	boom := errors.New("flush failed")
-	a.AddResource("bad", func(context.Context) error { return boom })
-	a.AddResource("good", func(context.Context) error { return nil })
+	app.AddResource("bad", func(context.Context) error { return boom })
+	app.AddResource("good", func(context.Context) error { return nil })
 
-	err := a.closeAll(context.Background())
-	if err == nil {
-		t.Fatal("closeAll 必须聚合关闭错误（#80）")
+	mgr.Shutdown(context.Background())
+	errs := mgr.Errors()
+	if len(errs) == 0 {
+		t.Fatal("资源关闭失败必须进 mgr.Errors()（#80）")
 	}
-	if !errors.Is(err, boom) {
-		t.Fatalf("聚合错误应 errors.Is 可辨原始错误, got %v", err)
+	joined := errors.Join(errs...)
+	if !errors.Is(joined, boom) {
+		t.Fatalf("聚合错误应 errors.Is 可辨原始错误, got %v", errs)
 	}
-	if !strings.Contains(err.Error(), "bad") {
-		t.Fatalf("聚合错误应带资源名, got %v", err)
+	if !strings.Contains(joined.Error(), "bad") {
+		t.Fatalf("聚合错误应带资源名, got %v", joined)
 	}
 }
 

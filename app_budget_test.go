@@ -160,7 +160,7 @@ func TestApp_AddResourceTimeout_NotCappedByCloseJobBudget(t *testing.T) {
 func TestApp_DrainJob_NotCappedByShutdownTimeout(t *testing.T) {
 	mgr := lifecycle.New(150 * time.Millisecond) // 模拟 WithShutdownTimeout 默认 10s 被压短
 	mgr.SetDrainTimeout(600 * time.Millisecond)  // SetDrainTimeout 承诺的独立排空预算
-	NewApp(mgr)                                  // 注册 app-lifecycle:{cancel,drain,close,wait} 四阶段
+	NewApp(mgr)                                  // 注册 app-lifecycle:{cancel,drain,wait} 编排 job
 
 	if !mgr.Acquire() {
 		t.Fatal("Shutdown 前 Acquire 应成功")
