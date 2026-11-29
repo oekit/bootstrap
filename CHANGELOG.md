@@ -10,7 +10,7 @@
 
 - refactor(app)!: App 第二资源表并入 lifecycle.Manager——治理审计 §三-D4（生命周期双注册表）。App 自带 closers/preClose 第二队列 + 私有执行引擎（−78 行）删除：AddResource/AddResourceTimeout → mgr.AddInPhase(PhaseClose)（LIFO 退卷窗）、AddPreCloseHook → mgr.AddInPhase(PhasePreClose)、ShutdownHookComponent.Late=true / nacos nns-client / obs tracing → PhaseFinal 显式归位——ordering 语义由 core v0.20.0 相位结构承载而非文档补丁。公开 API 签名零变化（导出面 apidiff 干净）；ordering 契约测试全过（钩子先于资源、资源 LIFO、双预算隔离、迟到任务、重入、Late=true、错误/panic 面），三个测试文件从「戳内部」重写为等价公开流。行为注记：晚到钩子由「跳过+ERROR」改为「相位已过尽快执行、绝不静默丢」。依赖 core 地板随迁 v0.20.0、pkg 地板随迁 v0.63.0。关联 PR：bootstrap#324。
 
-同 train：嵌套 nacos v0.3.27（newNNSClient 缝迁 nnsnacos.New——nns v0.12.0 消费方迁移，#325）、obs v0.2.28（pkg 地板连带）。
+同 train：嵌套 nacos/v0.3.27（newNNSClient 缝迁 nnsnacos.New——nns v0.12.0 消费方迁移，#325）、obs/v0.2.28（pkg 地板连带）。
 
 关联问题单：bootstrap#324。
 
