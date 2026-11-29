@@ -155,7 +155,7 @@ type nnsClient interface {
 	Init(ctx context.Context, serviceName string, depServices []string) error
 	Register(ctx context.Context, port int, opts ...registry.RegisterOptionFunc) error
 	Deregister(ctx context.Context, port int, opts ...registry.RegisterOptionFunc) error
-	Close()
+	Close(ctx context.Context) error
 }
 
 // newNNSClient 是 nns.New 的测试缝。
@@ -215,8 +215,10 @@ func (c *NNSComponent) Init(ctx context.Context, app *bootstrap.App, mgr *lifecy
 	nnsc := newNNSClient(c.NacosCfg, c.NSNOpts...)
 	if err := nnsc.Init(ctx, c.NacosCfg.ServiceName, c.DepServices); err != nil {
 		// 释放已创建的 naming/config 客户端（各带后台 goroutine），
-		// 避免 init 失败路径泄漏资源
-		nnsc.Close()
+		// 避免 init 失败路径泄漏资源（nns v0.11.0 Close(ctx) 单入口）
+		if cerr := nnsc.Close(ctx); cerr != nil {
+			logger.Warn("nns close on init failure", logx.ErrKey, cerr)
+		}
 		if c.Required {
 			return pkgerrors.Wrapf(err, "nns init (required)")
 		}
@@ -264,9 +266,8 @@ func (c *NNSComponent) Init(ctx context.Context, app *bootstrap.App, mgr *lifecy
 	}
 
 	// 3. 客户端关闭挂关停尾部
-	mgr.Add("nns-client", func(_ context.Context) error {
-		nnsc.Close()
-		return nil
+	mgr.Add("nns-client", func(ctx context.Context) error {
+		return nnsc.Close(ctx)
 	}, 0)
 
 	return nil
