@@ -415,7 +415,7 @@ func TestWorkerManager_Close_PreventsNewTasks(t *testing.T) {
 	wm.AddOnce("before-close", func(_ context.Context) {
 		ran.Store(true)
 	})
-	wm.Close() // waits for "before-close" to finish
+	wm.Close(context.Background()) // waits for "before-close" to finish
 
 	if !ran.Load() {
 		t.Fatal("expected pre-close task to run")
@@ -441,8 +441,8 @@ func TestWorkerManager_Close_PreventsNewTasks(t *testing.T) {
 // times does not panic.
 func TestWorkerManager_Close_Idempotent(t *testing.T) {
 	wm := NewWorkerManager(context.Background())
-	wm.Close()
-	wm.Close() // must not panic
+	wm.Close(context.Background())
+	wm.Close(context.Background()) // must not panic
 }
 
 // TestApp_ReadyGate_Idempotent verifies Ready/IsReady/ReadyChan semantics:

@@ -15,7 +15,7 @@ import (
 // 钉住：panic 后后续 tick 继续执行。
 func TestWorkerManager_TickerPanicDoesNotKillLoop(t *testing.T) {
 	wm := NewWorkerManager(context.Background())
-	defer wm.Close()
+	defer wm.Close(context.Background())
 
 	var runs atomic.Int32
 	wm.AddTicker("panicky", 10*time.Millisecond, func(ctx context.Context) {
@@ -39,7 +39,7 @@ func TestWorkerManager_TickerPanicDoesNotKillLoop(t *testing.T) {
 // 旧实现表现为：wg 计数平衡、调用方无报错、任务从未运行且无日志。
 func TestWorkerManager_AddTickerRejectsNonPositiveInterval(t *testing.T) {
 	wm := NewWorkerManager(context.Background())
-	defer wm.Close()
+	defer wm.Close(context.Background())
 
 	for _, d := range []time.Duration{0, -time.Second} {
 		err := wm.AddTicker("bad", d, func(context.Context) {})
@@ -58,7 +58,7 @@ func TestWorkerManager_AddTickerRejectsNonPositiveInterval(t *testing.T) {
 // 不再是「任务永不执行且无任何线索」。
 func TestWorkerManager_AddAfterCloseReturnsError(t *testing.T) {
 	wm := NewWorkerManager(context.Background())
-	wm.Close()
+	wm.Close(context.Background())
 
 	var ran atomic.Bool
 	if err := wm.AddTicker("late", time.Second, func(context.Context) { ran.Store(true) }); !errors.Is(err, ErrManagerClosed) {
@@ -81,7 +81,7 @@ func TestWorkerManager_AddAfterCloseReturnsError(t *testing.T) {
 // 重新起表）后，下一轮距上次完成至少一个 interval。
 func TestWorkerManager_SlowTaskNoBackToBack(t *testing.T) {
 	wm := NewWorkerManager(context.Background())
-	defer wm.Close()
+	defer wm.Close(context.Background())
 
 	const interval = 80 * time.Millisecond
 	started := make(chan struct{}, 4)
@@ -272,7 +272,7 @@ func TestWorkerManager_Wait_NeverReturnsWithTicker(t *testing.T) {
 	}
 
 	// Close 取消 ctx ⇒ ticker 退出 ⇒ wg 清零 ⇒ 挂起的 Wait 随之返回。
-	wm.Close()
+	wm.Close(context.Background())
 	select {
 	case <-waitDone:
 	case <-time.After(3 * time.Second):
@@ -286,7 +286,7 @@ func TestWorkerManager_Wait_NeverReturnsWithTicker(t *testing.T) {
 // 对 WaitTimeout 不需要——d<=0 等同 Wait，语义见 WaitTimeout godoc。
 func TestWorkerManager_WaitTimeout_TimesOutWithTicker(t *testing.T) {
 	wm := NewWorkerManager(context.Background())
-	defer wm.Close() // 超时放弃的只是等待者；任务由 Close 收尾取消
+	defer wm.Close(context.Background()) // 超时放弃的只是等待者；任务由 Close 收尾取消
 
 	if err := wm.AddTicker("periodic", 20*time.Millisecond, func(context.Context) {}); err != nil {
 		t.Fatalf("AddTicker: %v", err)
@@ -310,7 +310,7 @@ func TestWorkerManager_WaitTimeout_TimesOutWithTicker(t *testing.T) {
 // 无限等待路径（waitWithTimeout 退化为裸 wg.Wait）。
 func TestWorkerManager_WaitTimeout_DrainsFiniteTasks(t *testing.T) {
 	wm := NewWorkerManager(context.Background())
-	defer wm.Close()
+	defer wm.Close(context.Background())
 
 	// 正预算：任务退出（wg 清零）后返回 true。
 	release := make(chan struct{})

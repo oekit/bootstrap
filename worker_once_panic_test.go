@@ -30,7 +30,7 @@ func TestWorkerManager_PanicLoggedWithTaskName(t *testing.T) {
 	// 给 tick 至少一轮触发窗口；Close 关闸并等存量任务退出（panic 已被
 	// 就地收编，wg.Done 照常执行，Close 不会被 panic 卡住）
 	time.Sleep(50 * time.Millisecond)
-	wm.Close()
+	wm.Close(context.Background())
 
 	lines := cap.warnLines()
 	for _, task := range []string{"once-boom", "tick-boom"} {

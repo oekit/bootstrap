@@ -37,11 +37,12 @@ var ErrInvalidInterval = errors.New("worker: ticker interval must be > 0")
 //	})
 //	// ctx 取消时所有 worker 自动退出
 type WorkerManager struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	mu     sync.Mutex
-	closed bool
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	mu        sync.Mutex
+	closed    bool
+	closeOnce sync.Once
 }
 
 // NewWorkerManager 创建后台任务管理器。
@@ -148,10 +149,24 @@ func runTaskPanicContained(name string, fn func()) {
 // Close 取消 context、阻止新任务注册并**无限期**等待所有已启动的任务退出。
 // 多次调用是安全的。fn 不感知 ctx（内嵌网络 IO/LLM 调用未传 ctx）时本方法
 // 会永久阻塞——需要停机兜底请改用 CloseTimeout（#98）。
-func (w *WorkerManager) Close() {
-	w.markClosed()
-	w.cancel()
-	w.wg.Wait()
+//
+// 签名即仓规「Close(ctx) error」单入口（2026-11-28 治理波 B1 契约燃尽）：
+//   - **ctx 暂不参与有界化**：任务的关停信号是 manager 构造期自持的
+//     WithCancel context（任务经 AddTicker/AddOnce 拿到的是它，不是本方法
+//     入参）；入参 ctx 预留给「任务透传外部 ctx」的未来形态。有界等待用
+//     CloseTimeout(d)，与本方法混用安全（d <= 0 等同无限等待）。
+//   - **错误恒 nil**：本方法的等待口径没有失败态（超时放弃属 CloseTimeout，
+//     其结果走 ERROR 日志留痕而非 error 返回）。
+//   - **幂等**：sync.Once，重复调用只有第一次真正执行——cancel 与 wg.Wait
+//     本就幂等，可观察行为与此前完全一致（与 CloseTimeout/Wait/WaitTimeout
+//     混用亦然，关闸语义同源于 markClosed）。
+func (w *WorkerManager) Close(_ context.Context) error {
+	w.closeOnce.Do(func() {
+		w.markClosed()
+		w.cancel()
+		w.wg.Wait()
+	})
+	return nil
 }
 
 // CloseTimeout 是带超时的 Close（#98）：最多等待 d，超时后放弃等待仍在
