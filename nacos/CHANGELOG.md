@@ -2,6 +2,12 @@
 
 由 oekit/bootstrap v0.3.0 拆分而来。
 
+## [v0.3.27] — 2026-11-30
+
+- refactor(nacos): newNNSClient 缝迁 `nnsnacos.New`（bootstrap/nacos#325）——上游 nns v0.12.0 **BREAKING**（nns#289，治理审计 §1.2）：`nns.New`（Nacos 焊死的门面构造）迁入嵌套模块 github.com/oekit/nns/nacos。唯一焊点一行迁移，缝签名不变（`nns.NNSOption` 留 nns 根包，3 处测试缝替换零改动）；`WithNNS/WithRequiredNNS` 对外 API 零变化。依赖：github.com/oekit/nns v0.12.0 + 新增 github.com/oekit/nns/nacos v0.1.0。**发布顺序**：本版须在 nns v0.12.0 / nns/nacos v0.1.0 tag 之后发（go.sum 随 tidy 刷新）。
+
+关联问题单：bootstrap/nacos#325。
+
 ## [v0.3.26] — 2026-11-29
 
 - 跟随 bootstrap v0.7.16 发版（release_train 嵌套 train）（bootstrap#312）
