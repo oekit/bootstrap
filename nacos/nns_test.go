@@ -86,10 +86,11 @@ func (f *fakeNNSClient) Deregister(_ context.Context, _ int, _ ...registry.Regis
 	return nil
 }
 
-func (f *fakeNNSClient) Close() {
+func (f *fakeNNSClient) Close(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.closeAt = append(f.closeAt, time.Now())
+	return nil
 }
 
 func (f *fakeNNSClient) registerCount() int {
