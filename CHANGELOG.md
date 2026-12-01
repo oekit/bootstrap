@@ -2,8 +2,9 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
-## [Unreleased]
+## [v0.9.0] — 2026-12-01
 
+- feat(bootstrap): RunServerCore 单源骨架——hertz/kitex RunServer 外层编排 ~80 行逐字平行收编（2026-12-01 服务族审计条目 1，bootstrap#334，bootstrap#335）：GoBackground 包装/recover→RequestShutdown/禁用探活同步回调/探活三分叉（成功 return·ErrProbeAborted 记 Info 不关机·失败 Error+关机）/Run 失败→关机/探活超时归一（0→lifecycle.DefaultProbeTimeout 单源）六件事一份实现；领域缝三枚保序不硬焊（ProbeDisabledBeforeBackground 回调时机、ProbeDisabledMsg 文案、BeforeProbe/ExitBackground 领域接线）；hertz/kitex 消费随各自地板波迁移
 - **BREAKING**（refactor）：`WorkerManager.Close` 签名从 `Close()` 改为 `Close(ctx context.Context) error`——对齐 org 生命周期硬规则「组件 Close 统一 `Close(ctx) error` 签名 + sync.Once 幂等」（matrix-tools code_pattern_gate B1，2026-11-28 治理波存量燃尽）。行为注记：关停语义不变（cancel + 无限期 wg.Wait）；入参 ctx 暂不参与有界化（任务关停信号是 manager 构造期自持的 context），有界等待仍走 `CloseTimeout(d)`；重复调用收编进 sync.Once（cancel/wg.Wait 本就幂等，可观察行为与此前一致），返回值恒 nil。迁移：调用点 `wm.Close()` → `wm.Close(context.Background())`（或传业务 ctx）。仓内调用点已同步（含测试）。
 
 ## [v0.8.0] — 2026-11-30
