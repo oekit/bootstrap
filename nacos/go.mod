@@ -10,7 +10,7 @@ require (
 	github.com/oekit/nns/nacos v0.1.0
 	github.com/oekit/pkg v0.67.0
 	github.com/oekit/registry v0.11.1
-	github.com/oekit/registry/nacos v0.3.1
+	github.com/oekit/registry/nacos v0.3.2
 )
 
 require (
