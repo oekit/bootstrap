@@ -3,7 +3,7 @@ module github.com/oekit/bootstrap/obs
 go 1.26.0
 
 require (
-	github.com/oekit/bootstrap v0.9.0
+	github.com/oekit/bootstrap v0.9.1
 	github.com/oekit/core v0.21.0
 	github.com/oekit/logx v0.14.0
 	github.com/oekit/metrics v0.4.3
