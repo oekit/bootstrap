@@ -54,6 +54,12 @@
 //   - 注册形态:hertz/health 每个 handler 独立 Options;本包是包级
 //     singleton(全应用一个 registry)
 //
+// 收割骨架已单源(第七轮审计 Lane3 条目6):结果通道 + deadline 排空收割
+// (#254)与总超时 cause 标记 (#48) 收编在本包 [Harvest] / [ErrTotalTimeout],
+// hertz/health 的 harvestTimed 与 WithTimeoutCause 均为消费薄壳——改收割/
+// 归因语义只改本仓一处,但两仓 #254 回归须同时跑绿。上表的超时文案差异
+// 是回调侧组装的刻意保留(响应契约不同),不在单源范围内。
+//
 // 设计:无外部依赖,业务按需注册;包级 singleton(全应用共享一个 registry)。
 package healthz
 
@@ -229,7 +235,7 @@ func Handle(ctx context.Context) (int, string) {
 	timeout := time.Duration(checkTimeoutNanos.Load())
 	if timeout > 0 {
 		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeoutCause(ctx, timeout, errTotalTimeout)
+		runCtx, cancel = context.WithTimeoutCause(ctx, timeout, ErrTotalTimeout)
 		defer cancel()
 	}
 
@@ -273,72 +279,61 @@ type checkResult struct {
 	err  error
 }
 
-// collectResults 并发收集 check 结果（Handle 的收集段，抽成可直接单测的形态，
-// #254）。返回 (failures, degraded) 两张 map——硬失败与降级的判定口径
-// （DegradedError 优先、failureText 归一）与 Handle 的汇总优先级不变。
+// collectResults 并发收集 check 结果（Handle 的收集段，抽成可直接单测的
+// 形态，bootstrap#254）。返回 (failures, degraded) 两张 map——硬失败与降级
+// 的判定口径（DegradedError 优先、failureText 归一）与 Handle 的汇总优先级
+// 不变。
 //
-// #254：deadline 与结果通道同时就绪时，Go select 按均匀伪随机选一个能推进
-// 的分支——超时分支被选中时，已完成 check 的真实结果可能已经躺在 ch 里，
-// 直接 break 会把它漏记成 "check timeout"：成功 check 被误杀成 503（readiness
-// 假摘流）、Degraded 被升级成硬失败、同一份代码在不同调度下产出不确定的
-// body（bootstrap#48「两个定时器赛跑」家族的残留）。因此超时退出后必须先
-// **非阻塞排空** ch 中已就绪的结果，再给仍未返回的 check 补记 timeout；
-// 排空之后才到达的结果才是真超时（ch 缓冲容量 = len(entries)，迟到的发送
-// 不阻塞、不泄漏 goroutine）。
+// 收割骨架（select / deadline 非阻塞排空 / 补记 timeout，#254 语义）已收编
+// 单源至 [Harvest]（第七轮审计 Lane3 条目6；hertz/health.harvestTimed 同为
+// 消费薄壳）——本函数只做 healthz 侧的结果组装：checkResult → name 键的
+// failures/degraded map，超时补记带本包文案（"check timeout after %s"）。
+// 「deadline 与 ch 同时就绪时先排空再补记、已完成 check 不得被误杀成
+// timeout」由 Harvest 及其单测钉住，两仓 #254 回归须同时跑绿。
 func collectResults(entries []checkEntry, ch <-chan checkResult, deadline <-chan time.Time, timeout time.Duration, runCtx context.Context) (map[string]string, map[string]string) {
 	failures := map[string]string{}
 	degraded := map[string]string{}
-	returned := make(map[string]bool, len(entries))
-	record := func(r checkResult) {
-		returned[r.name] = true
-		if r.err == nil {
-			return
-		}
-		// DegradedError 的降级语义优先:不改判为硬失败/超时,
-		// 记入 degraded map(与 hertz/health 的三态判定一致,oekit#140)
-		var deg *DegradedError
-		if errors.As(r.err, &deg) {
-			degraded[r.name] = deg.Error()
-			return
-		}
-		failures[r.name] = failureText(r.err, runCtx, timeout)
+	idxOf := make(map[string]int, len(entries))
+	for i, e := range entries {
+		idxOf[e.name] = i
 	}
-collect:
-	for range len(entries) {
-		select {
-		case r := <-ch:
-			record(r)
-		case <-deadline:
-			break collect
-		}
-	}
-	// 超时退出后先排空已在通道里的结果（#254）：default 分支只在通道排空时
-	// 退出——修复前这里直接补记 timeout，select 抢到 deadline 的那一轮会把
-	// 已完成的 check 一起误杀。
-drain:
-	for {
-		select {
-		case r := <-ch:
-			record(r)
-		default:
-			break drain
-		}
-	}
-	// 超时未返回的 check:goroutine 稍后写入 buffered ch(不泄漏 goroutine
-	// 发送),结果记为 timeout
-	if len(returned) < len(entries) {
-		for _, e := range entries {
-			if !returned[e.name] {
-				failures[e.name] = fmt.Sprintf("check timeout after %s", timeout)
+	Harvest(len(entries), ch, deadline,
+		func(r checkResult) int {
+			idx := idxOf[r.name]
+			if r.err == nil {
+				return idx
 			}
-		}
-	}
+			// DegradedError 的降级语义优先:不改判为硬失败/超时,
+			// 记入 degraded map(与 hertz/health 的三态判定一致,oekit#140)
+			var deg *DegradedError
+			if errors.As(r.err, &deg) {
+				degraded[r.name] = deg.Error()
+				return idx
+			}
+			failures[r.name] = failureText(r.err, runCtx, timeout)
+			return idx
+		},
+		func(idx int) {
+			// 超时未返回的 check:goroutine 稍后写入 buffered ch(不泄漏
+			// goroutine 发送),结果记为 timeout
+			failures[entries[idx].name] = fmt.Sprintf("check timeout after %s", timeout)
+		},
+	)
 	return failures, degraded
 }
 
-// errTotalTimeout 是「本次 Handle 的总超时到点」的 cause 标记。
-// 见 failureText 的说明：它是「这次超时由我们掐断」的权威凭据。
-var errTotalTimeout = errors.New("healthz total timeout")
+// ErrTotalTimeout 是「本次健康检查总超时到点」的 context cause 标记
+// （bootstrap#48 权威归因的单源，第七轮审计 Lane3 条目6 收编）：它是
+// 「这次超时由我们掐断」的唯一凭据——判据不能是「error 长什么样」
+// （check 内部依赖自己的 DeadlineExceeded 该原样上报），也不能是
+// 「ctx.Err() 的形态」（请求 ctx 自带 deadline 先到期时形态相同），
+// 见 failureText 的说明。
+//
+// 单源消费面：本包 Handle 与 hertz/health 的 WithTimeoutCause 用的是同
+// 一个值、同一份文案（"health: total check timeout"，两仓原本人持一份、
+// 文案不同）——该文案仅是 cause 标识，不进任何响应体（超时对外文案由
+// failureText / 各自的 timeout 分支产出）。
+var ErrTotalTimeout = errors.New("health: total check timeout")
 
 // failureText 把 check 返回的 error 归一成对外文案。
 //
@@ -356,9 +351,9 @@ var errTotalTimeout = errors.New("healthz total timeout")
 // **判据不能是「error 长什么样」**：check 内部自己的依赖超时（DB 层抛的
 // context.DeadlineExceeded）与本次总超时是两回事，前者该原样上报。
 // 因此判据取「**是 cause 里的那个总超时标记**」——只有 runCtx 被
-// errTotalTimeout 掐断时，DeadlineExceeded 才归一为总超时文案。
+// ErrTotalTimeout 掐断时，DeadlineExceeded 才归一为总超时文案。
 func failureText(err error, runCtx context.Context, timeout time.Duration) string {
-	if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(runCtx), errTotalTimeout) {
+	if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(runCtx), ErrTotalTimeout) {
 		return fmt.Sprintf("check timeout after %s", timeout)
 	}
 	return err.Error()
