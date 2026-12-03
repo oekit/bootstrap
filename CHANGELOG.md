@@ -2,6 +2,10 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [v0.9.1] — 2026-12-04
+
+- refactor(healthz): 收割骨架收编单源 healthz.Harvest 泛型骨架 + ErrTotalTimeout 哨兵（#353，第七轮审计 Lane3 条目6——collectResults 50→31 行、helper 级 4 单测；hertz/health 消费接入随其下一版）
+
 ## [v0.9.0] — 2026-12-01
 
 - feat(bootstrap): RunServerCore 单源骨架——hertz/kitex RunServer 外层编排 ~80 行逐字平行收编（2026-12-01 服务族审计条目 1，bootstrap#334，bootstrap#335）：GoBackground 包装/recover→RequestShutdown/禁用探活同步回调/探活三分叉（成功 return·ErrProbeAborted 记 Info 不关机·失败 Error+关机）/Run 失败→关机/探活超时归一（0→lifecycle.DefaultProbeTimeout 单源）六件事一份实现；领域缝三枚保序不硬焊（ProbeDisabledBeforeBackground 回调时机、ProbeDisabledMsg 文案、BeforeProbe/ExitBackground 领域接线）；hertz/kitex 消费随各自地板波迁移
