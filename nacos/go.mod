@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/oekit/bootstrap v0.9.1
-	github.com/oekit/core v0.21.1
+	github.com/oekit/core v0.22.0
 	github.com/oekit/logx v0.14.0
 	github.com/oekit/nns v0.14.0
 	github.com/oekit/nns/nacos v0.2.0
