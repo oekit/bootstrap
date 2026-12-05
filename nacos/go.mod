@@ -6,7 +6,7 @@ require (
 	github.com/oekit/bootstrap v0.9.1
 	github.com/oekit/core v0.22.0
 	github.com/oekit/logx v0.14.0
-	github.com/oekit/nns v0.14.0
+	github.com/oekit/nns v0.14.1
 	github.com/oekit/nns/nacos v0.2.0
 	github.com/oekit/pkg v0.69.1
 	github.com/oekit/registry v0.11.2
