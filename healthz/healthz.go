@@ -61,6 +61,8 @@
 // 是回调侧组装的刻意保留(响应契约不同),不在单源范围内。
 //
 // 设计:无外部依赖,业务按需注册;包级 singleton(全应用共享一个 registry)。
+//
+// 生命周期: Stable
 package healthz
 
 import (
