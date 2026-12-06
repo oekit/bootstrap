@@ -26,6 +26,8 @@
 //     注册与反注册挂载（registerAndWire）、取消-放弃处置（abandonRegister）；
 //   - nns_state.go：注册状态机——RegisterState/RegisterPhase、
 //     RegistrationState 读取口与 mark* 迁移辅助。
+//
+// 生命周期: Experimental
 package nacos
 
 import (

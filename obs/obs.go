@@ -12,6 +12,8 @@
 //	    obs.WithTracing(tracing.Config{Endpoint: "otel:4317"}),
 //	)
 //	err := b.Run(userFn)
+//
+// 生命周期: Experimental
 package obs
 
 import (

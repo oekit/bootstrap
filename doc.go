@@ -70,4 +70,6 @@
 // （资源关闭中/全部关闭之后）的任务显式用 mgr.AddInPhase（Lifecycle 的
 // PhaseClose/PhaseWait/PhaseFinal），ShutdownHookComponent 的 Late=true 即
 // 落 PhaseFinal。
+//
+// 生命周期: Stable
 package bootstrap

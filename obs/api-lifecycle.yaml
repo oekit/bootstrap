@@ -1,0 +1,35 @@
+# bootstrap/obs API 生命周期清单（嵌套模块，独立成册）
+#
+# 本模块是 bootstrap 仓的**嵌套模块**（自带 go.mod / 自己的 module 路径
+# github.com/oekit/bootstrap/obs / 自己的 tag 线 obs/vX.Y.Z）⇒ 它是
+# **独立模块**，独立发版、独立承诺面：清单住本模块根目录，门禁按本模块的
+# go.mod 读 module 路径（replacement 只允许指向本模块内的符号）。
+#
+# 为什么独立成册（matrix-tools#397）：Go 的嵌套模块规则决定了父模块的 import
+# 图里根本到不了本模块——把它的包登记进 bootstrap 根模块的清单，等于给一个
+# 不属于那个模块的 import 路径写兼容承诺。
+#
+# 分级判定规则与 bootstrap 根模块同源（全文见 ../../docs/api-compat.md）：
+#   breaking = 改已有导出符号的签名 / 改可观测语义 / 改默认值 / 删导出符号。
+#   - Experimental：可随时改、删、拆，不承诺任何兼容。
+#   - Stable：同一 minor 线内只允许 additive。
+#   - Deprecated：仍按 Stable 兼容，但必须给 replacement 与移除期限。
+#
+# 字段口径：pkg（相对模块根；根包写 "."）/ level / since / reason（每条必填）。
+#
+# ★ since：`git log --diff-filter=A` + `git tag --contains` 显示本包随
+#   obs/v0.2.0 的仓库结构重置落地；本次首次成册，since 记携带本修订的版本线
+#   obs/v0.2.28 对应的版本号 v0.2.28。
+#
+# 定级依据：实测下游消费方 + 历史 breaking 次数。
+#   实测消费方 1 个仓 1 处 import（kitex-examples 示例仓）；obs/CHANGELOG.md
+#   全量无 BREAKING（仅有依赖地板/发版 train 连带与等价重构）。
+
+
+version: 1
+
+packages:
+  - pkg: .
+    level: Experimental
+    since: v0.2.28
+    reason: 可观测性接入组件（WithMetrics / WithTracing + MetricsComponent / TracingComponent）——实测消费方 1 个仓 1 处 import（kitex-examples/server/main.go），是示例仓而非生产下游。obs/CHANGELOG.md 全量无 BREAKING、导出面极小，但「只有示例仓消费」不足以按 Stable 承诺；按本清单纪律先标 Experimental（已上架待取货），有生产下游接手并跑稳一个周期后转 Stable。

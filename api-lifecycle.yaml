@@ -1,0 +1,67 @@
+# bootstrap API 生命周期清单（根模块）
+#
+# 双面设计（口径与 pkg / logx / concurrency 的 api-lifecycle.yaml 同源，但
+# **独立成册**）：本文件既是「声明面」（每个生产包的稳定性分级 + 定级理由，
+# 供消费方与 AI 对齐），也是「可执行面」（由 matrix-tools 的门禁脚本逐条校验，
+# 违反即红）。
+#
+#   1. 清单里登记的每个包，其**包注释标记**必须与本清单的 level 一致——
+#      「文档里写了但代码里没改」的漂移在门禁处变红；
+#   2. 清单必须覆盖**全部生产包**（新增包不登记 = 门禁报「未登记」）；
+#   3. Deprecated 条目必须给 replacement（完整符号路径）且该符号必须真实存在。
+#
+# 为什么清单住本仓、门禁住 matrix-tools：判定逻辑放治理仓（matrix-tools），
+# 本仓只留声明面（清单 + 包注释标记 + docs/api-compat.md），消费方依赖图
+# 不受影响。这是 oekit/oekit 的 BOM 门禁同一套范式：
+# 「判据脚本住在治理仓，本仓只有产物」。
+#
+# ★ 嵌套模块（nacos / obs）**不在本清单里**：它们各有自己的 go.mod、自己的
+#   module 路径（github.com/oekit/bootstrap/nacos、.../obs）、自己的 tag 线
+#   （nacos/vX.Y.Z、obs/vX.Y.Z）⇒ 它们是**独立模块**，各自独立成册（各自
+#   目录下有一份 api-lifecycle.yaml）。Go 的嵌套模块规则决定了父模块的 import
+#   图里根本到不了它们——登记进父模块等于给不属于本模块的 import 路径写兼容
+#   承诺。
+#
+# 分级判定规则（什么算 breaking，全文见 docs/api-compat.md）：
+#
+#   breaking = 改已有导出符号的签名 / 改可观测语义 / 改默认值 / 删导出符号。
+#   - Experimental：可随时改、删、拆，不承诺任何兼容；升级风险自负。
+#   - Stable：**同一 minor 线内**只允许 additive；跨 minor 需要破坏性变更时，
+#     先走降级流程（降为 Experimental + 公告）再改——降级是承诺的兑现方式。
+#   - Deprecated：本身仍按 Stable 兼容，但必须给替代符号与迁移路径。
+#
+# 字段口径：
+#   - pkg：包路径（相对模块根；根包写作 "."）。
+#   - level：三档级别之一，必须与该包 package doc 的「// 生命周期: <级别>」一致。
+#   - since：**当前级别**的承诺自哪一版起生效。
+#   - reason：定级理由，每条必填——定级是一份承诺，没有理由的承诺无从复核。
+#
+# ★ since 的取值依据（本题裁量，可复算）：`git log --diff-filter=A` +
+#   `git tag --contains` 显示根模块两个包都随 v0.5.0 的「仓库结构重置」落地，
+#   但**包诞生版本不等于级别承诺版本**：v0.5.0 之后根包仍有 v0.6.15（关停错误
+#   上抛）、v0.8.0（ordering 语义变更）、v0.9.0（WorkerManager.Close 签名）
+#   三次破坏性变更，healthz 亦有 v0.7.9 测试专用 API 退出生产面、v0.7.14
+#   DegradedError 收编 pkg/errors。本次是首次成册定级，故 since 记携带本修订
+#   的版本线 v0.9.1（当时最新顶层 tag，接口面在此版本已冻结），不把历史未承诺
+#   期追溯为 Stable。
+#
+# 「实测消费方」的口径（可复算）：
+#   候选集 = oekit 工作区（矩阵各仓的公共父目录）里的全部 git 仓
+#   （排除 bootstrap 自身）；逐仓扫 HEAD 源码里 github.com/oekit/bootstrap
+#   及其子包的 import（含 _test.go；BOM 元数据字符串与 godoc 示例不算 import）
+#   ⇒ 包级消费面；计数单位是「消费方仓数」+「import 文件数」。
+#   import 之外另有 go.mod require（hertz / kitex / kitex-examples / oekit 等）
+#   作为候选集交叉验证。
+
+
+version: 1
+
+packages:
+  - pkg: .
+    level: Stable
+    since: v0.9.1
+    reason: 应用启动编排根包（App / Bootstrapper / WorkerManager / ServerRunSpec / RunServerCore）——实测消费方 3 个仓 5 处 import（hertz 2 处含测试、kitex 2 处含测试、kitex-examples 1 处），是两个第一方框架 RunServer 的共同底座。近三个 minor 的破坏面：v0.8.0 App 第二资源表并入 lifecycle.Manager（导出签名零变、ordering 语义变）、v0.9.0 WorkerManager.Close 从 Close() 改 Close(ctx context.Context) error；v0.9.1 仅新增 healthz.Harvest/ErrTotalTimeout（additive）。v0.9.0 的签名对齐是既定治理项收口，此后导出面已冻结，承诺自 v0.9.1 起。
+  - pkg: healthz
+    level: Stable
+    since: v0.9.1
+    reason: 传输无关健康检查 helper（Handle / RegisterCheck / DeregisterCheck / MarkClosed / Result / Degraded / SetCheckTimeout + v0.9.1 新增 Harvest、ErrTotalTimeout）——实测消费方 1 个仓 1 处 import（hertz/health/health.go 生产代码，harvestTimed 为 Harvest 的消费薄壳）。近两个 minor（v0.8–v0.9）无导出面破坏：v0.7.9 把测试专用 ResetForTest 从生产导出面移除（#187，官方不支持的使用面）、v0.7.14 DegradedError 收编 pkg/errors 但保留为类型别名（同一类型，errors.As/字面量构造兼容）、v0.9.1 仅 additive；接口已定型，承诺自 v0.9.1 起。
