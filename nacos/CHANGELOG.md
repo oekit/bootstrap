@@ -2,6 +2,12 @@
 
 由 oekit/bootstrap v0.3.0 拆分而来。
 
+## [v0.3.28] — 2026-12-08
+
+- 依赖地板追平：github.com/oekit/nns v0.14.1 + github.com/oekit/nns/nacos v0.2.0 + github.com/oekit/pkg v0.73.0——修掉已发布产物地板过旧、与 nns v0.14.x 组合编译失败（nns v0.14.0 起 `ProviderFunc` 的 `sdkClosers` 升格 `[]func() error`，而 nns/nacos v0.1.0 仍是旧签名 `[]func()` ⇒ 下游 `go get` 该组合直接编译不过）（matrix-tools#406）
+
+关联问题单：matrix-tools#406。
+
 ## [v0.3.27] — 2026-11-30
 
 - refactor(nacos): newNNSClient 缝迁 `nnsnacos.New`（bootstrap/nacos#325）——上游 nns v0.12.0 **BREAKING**（nns#289，治理审计 §1.2）：`nns.New`（Nacos 焊死的门面构造）迁入嵌套模块 github.com/oekit/nns/nacos。唯一焊点一行迁移，缝签名不变（`nns.NNSOption` 留 nns 根包，3 处测试缝替换零改动）；`WithNNS/WithRequiredNNS` 对外 API 零变化。依赖：github.com/oekit/nns v0.12.0 + 新增 github.com/oekit/nns/nacos v0.1.0。**发布顺序**：本版须在 nns v0.12.0 / nns/nacos v0.1.0 tag 之后发（go.sum 随 tidy 刷新）。
