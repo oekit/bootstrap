@@ -2,6 +2,12 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [nacos/v0.3.28] — 2026-12-08
+
+- 依赖地板追平：github.com/oekit/nns v0.14.1 + github.com/oekit/nns/nacos v0.2.0 + github.com/oekit/pkg v0.73.0——修掉已发布产物地板过旧、与 nns v0.14.x 组合编译失败（nns v0.14.0 起 `ProviderFunc` 的 `sdkClosers` 升格 `[]func() error`，而 nns/nacos v0.1.0 仍是旧签名 `[]func()` ⇒ 下游 `go get` 该组合直接编译不过）（matrix-tools#406）
+
+关联问题单：matrix-tools#406。
+
 ## [v0.9.1] — 2026-12-04
 
 - refactor(healthz): 收割骨架收编单源 healthz.Harvest 泛型骨架 + ErrTotalTimeout 哨兵（#353，第七轮审计 Lane3 条目6——collectResults 50→31 行、helper 级 4 单测；hertz/health 消费接入随其下一版）
