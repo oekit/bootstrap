@@ -4,10 +4,10 @@ go 1.26.0
 
 require (
 	github.com/oekit/bootstrap v0.9.1
-	github.com/oekit/core v0.22.0
+	github.com/oekit/core v0.23.0
 	github.com/oekit/logx v0.15.0
 	github.com/oekit/metrics v0.4.3
-	github.com/oekit/pkg v0.73.0
+	github.com/oekit/pkg v0.74.0
 	github.com/oekit/tracing v0.5.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0

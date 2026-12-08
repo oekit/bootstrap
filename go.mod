@@ -8,6 +8,6 @@ require (
 )
 
 require (
-	github.com/oekit/core v0.22.0
-	github.com/oekit/pkg v0.73.0
+	github.com/oekit/core v0.23.0
+	github.com/oekit/pkg v0.74.0
 )
