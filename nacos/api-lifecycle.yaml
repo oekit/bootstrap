@@ -1,5 +1,8 @@
 # bootstrap/nacos API 生命周期清单（嵌套模块，独立成册）
 #
+# 口径单源见 oekit/matrix-tools/docs/api-lifecycle-guide.md
+# （三档分级、breaking 定义、since 复算公式、嵌套模块边界与 symbols remove 纪律）。
+#
 # 本模块是 bootstrap 仓的**嵌套模块**（自带 go.mod / 自己的 module 路径
 # github.com/oekit/bootstrap/nacos / 自己的 tag 线 nacos/vX.Y.Z）⇒ 它是
 # **独立模块**，独立发版、独立承诺面：清单住本模块根目录，门禁按本模块的
