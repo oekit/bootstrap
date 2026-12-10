@@ -2,6 +2,14 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [v0.9.2] — 2026-12-10
+
+- ci(governance): matrix_tools_ref 对齐最新判据 + 启用 CodeQL 定时扫描（oekit/oekit#388）（#377）; docs(api-compat): 补单源口径书引用（#376）
+
+## [obs/v0.2.29] — 2026-12-10
+
+- ci(governance): matrix_tools_ref 对齐最新判据 + 启用 CodeQL 定时扫描（oekit/oekit#388）（#377）; docs(api-compat): 补单源口径书引用（#376）
+
 ## [nacos/v0.3.28] — 2026-12-08
 
 - 依赖地板追平：github.com/oekit/nns v0.14.1 + github.com/oekit/nns/nacos v0.2.0 + github.com/oekit/pkg v0.73.0——修掉已发布产物地板过旧、与 nns v0.14.x 组合编译失败（nns v0.14.0 起 `ProviderFunc` 的 `sdkClosers` 升格 `[]func() error`，而 nns/nacos v0.1.0 仍是旧签名 `[]func()` ⇒ 下游 `go get` 该组合直接编译不过）（matrix-tools#406）
