@@ -69,8 +69,13 @@ func (c *TracingComponent) SetServiceName(name string) { c.Config.ServiceName = 
 //
 // 空 Endpoint 的语义与直接调用 tracing.Init 对齐（tracing#60）：不创建
 // OTLP 导出器、不发起网络连接，但安装本地 TracerProvider 与全局传播器
-// （B3 + OpenTracing + W3C TraceContext + Baggage）。此前空 Endpoint 直接
+// （缺省 B3 + W3C TraceContext + Baggage）。此前空 Endpoint 直接
 // return nil——trace 上下文传播器都不安装，跨服务 trace 断链且完全静默。
+//
+// ⚠️ OpenTracing 互操作项自 tracing v0.7.0 起**不再进入缺省传播组合**
+// （上游 propagators/ot 已终版弃用，见 tracing#266）——与 OpenTracing 格式
+// 上游对接的服务须显式置 Config.OpenTracing=true 恢复该传播项，否则
+// ot-tracer-* 头不再被解析，跨服务 span 关联**静默**断链（无报错）。
 func (c *TracingComponent) Init(_ context.Context, _ *bootstrap.App, mgr *lifecycle.Manager) error {
 	// 空/非空 Endpoint 共用同一条初始化路径：tracing.Init(c.Config) 对两态
 	// 语义一致（#271）——endpoint 的处理在 tracing.Init 内部（空端点复用其
