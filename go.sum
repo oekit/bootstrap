@@ -1,5 +1,5 @@
-github.com/oekit/concurrency v0.50.0 h1:dAqTqCFR21Z1UuhpI2ZAcZERPDuRY439Y02MKdol2so=
-github.com/oekit/concurrency v0.50.0/go.mod h1:BEOIgbO6mPEruWFZuBTnwegUAf81maMILfwQMbG7SSM=
+github.com/oekit/concurrency v0.51.0 h1:vwUtCrobOE482iIRe7rJD8HfpHVAPNrQZREkUmvlfU0=
+github.com/oekit/concurrency v0.51.0/go.mod h1:BEOIgbO6mPEruWFZuBTnwegUAf81maMILfwQMbG7SSM=
 github.com/oekit/core v0.23.1 h1:7HmAdB/YxP1hm9ba1KcdIla8YHyK5c571ujDjziTh/I=
 github.com/oekit/core v0.23.1/go.mod h1:nD/dfEkGpfOIqnFyTSGkfcQD2nZalUdME77gnvg4kWk=
 github.com/oekit/logx v0.15.1 h1:Z/VySW7bvXfi4QEHnIaiUUcChzcq2t2F8RIaHJPLu2U=
