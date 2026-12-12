@@ -8,7 +8,7 @@ require (
 	github.com/oekit/logx v0.15.1
 	github.com/oekit/nns v0.14.2
 	github.com/oekit/nns/nacos v0.2.1
-	github.com/oekit/pkg v0.79.0
+	github.com/oekit/pkg v0.80.1
 	github.com/oekit/registry v0.11.5
 	github.com/oekit/registry/nacos v0.4.2
 )
