@@ -158,8 +158,8 @@ github.com/oekit/concurrency v0.51.0 h1:vwUtCrobOE482iIRe7rJD8HfpHVAPNrQZREkUmvl
 github.com/oekit/concurrency v0.51.0/go.mod h1:BEOIgbO6mPEruWFZuBTnwegUAf81maMILfwQMbG7SSM=
 github.com/oekit/core v0.23.1 h1:7HmAdB/YxP1hm9ba1KcdIla8YHyK5c571ujDjziTh/I=
 github.com/oekit/core v0.23.1/go.mod h1:nD/dfEkGpfOIqnFyTSGkfcQD2nZalUdME77gnvg4kWk=
-github.com/oekit/logx v0.15.1 h1:Z/VySW7bvXfi4QEHnIaiUUcChzcq2t2F8RIaHJPLu2U=
-github.com/oekit/logx v0.15.1/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
+github.com/oekit/logx v0.16.0 h1:kx9Jq2gDsBAtRZiiY29M7RGe6LmKI4CtbFY7ZRhdFBs=
+github.com/oekit/logx v0.16.0/go.mod h1:aIxiaegg9jzyvXhGXNcjq7ljAdVC2ERUCHqGN+thui0=
 github.com/oekit/nns v0.14.2 h1:l82sKWYiJA8zpZ3MS76HybnOnUd84HtZNhlddsqx5K8=
 github.com/oekit/nns v0.14.2/go.mod h1:/O4uIeMLIBG0ZTBlZUb5A1Q+vUOByFEsGSHl7BmRXOg=
 github.com/oekit/nns/nacos v0.2.1 h1:DLN1+PTv2EzPeBfp+QuGAp32t//XQKlFul/33ghkrlc=
