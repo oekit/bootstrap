@@ -78,6 +78,63 @@ func TestNNSComponent_RequiredRegisterFail_ShutsDown(t *testing.T) {
 	mgr.Shutdown(context.Background())
 }
 
+// TestNNSComponent_RequiredBackgroundRejected_ClosesClient 回归：Required +
+// 关停竞态拒绝后台注册（TryGoBackground 返回 ErrAppClosed）时，旧实现
+// closer 挂在拒绝分支之后，Init 直接返回错误导致 nns-client closer 未挂载、
+// 客户端泄漏。钉住 closer 在 TryGoBackground 之前注册：关停/回滚收敛到
+// PhaseFinal 时仍调用 Close。
+func TestNNSComponent_RequiredBackgroundRejected_ClosesClient(t *testing.T) {
+	fake := withFakeNNS(t)
+	comp := newTestComponent()
+	comp.Required = true
+
+	mgr := lifecycle.New(2 * time.Second)
+	app := bootstrap.NewApp(mgr)
+
+	// 模拟关停竞态：让 Shutdown 卡在 PhasePreClose，此时 app.closing 已置位
+	// （cancel job 已执行）但 Shutdown 尚未完成，后续注册的 PhaseFinal
+	// closer 会被本次关停的收敛循环补齐执行。
+	holdEntered := make(chan struct{})
+	releaseHold := make(chan struct{})
+	mgr.AddInPhase(lifecycle.PhasePreClose, "hold-shutdown", func(context.Context) error {
+		close(holdEntered)
+		<-releaseHold
+		return nil
+	}, 0)
+
+	shutdownDone := make(chan struct{})
+	go func() {
+		mgr.Shutdown(context.Background())
+		close(shutdownDone)
+	}()
+	select {
+	case <-app.Context().Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown did not start")
+	}
+	select {
+	case <-holdEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown did not reach PhasePreClose hold")
+	}
+
+	err := comp.Init(context.Background(), app, mgr)
+	if err == nil {
+		t.Fatal("Required + TryGoBackground rejection should return error")
+	}
+
+	close(releaseHold)
+	select {
+	case <-shutdownDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown did not complete after releasing hold")
+	}
+
+	if n := fake.closeCount(); n != 1 {
+		t.Fatalf("nns client Close called %d times, want 1 (closer must be registered before TryGoBackground rejection)", n)
+	}
+}
+
 // TestNNSComponent_RequiredRegisterFail_SoftDependency_KeepsRunning 对照组：
 // Required=false（软依赖）时注册失败只记 ERROR + PhaseFailed，不触发关停
 // （既有软降级语义不变）。
