@@ -105,6 +105,12 @@ func (f *fakeNNSClient) deregisterCount() int {
 	return len(f.deregisterAt)
 }
 
+func (f *fakeNNSClient) closeCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.closeAt)
+}
+
 // withFakeNNS 安装 fake 并注册还原。
 func withFakeNNS(t *testing.T) *fakeNNSClient {
 	t.Helper()

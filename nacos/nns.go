@@ -238,6 +238,21 @@ func (c *NNSComponent) Init(ctx context.Context, app *bootstrap.App, mgr *lifecy
 	}
 	logger.Info("NNS initialized", "service", c.NacosCfg.ServiceName)
 
+	// 客户端关闭挂关停尾部：显式落 PhaseFinal 收尾窗（全部资源关闭与
+	// 后台排空之后——nns 客户端是注册中心的连接面，必须最后断）。资源表
+	// 并入 Manager 后（治理审计 §三-D4）不再经普通 mgr.Add 依赖注册时序的
+	// 隐式排位：NewApp 之后的 plain Add 落 PhaseDefault（drain 之后、资源
+	// 关闭之前），客户端过早断连会让尾部反注册/日志上报失去注册面。
+	//
+	// 注册先于后台任务启动（TryGoBackground）：Required + 关停竞态导致
+	// 延迟注册被拒时 Init 在拒绝分支直接返回错误，若 closer 还挂在后面就
+	// 永远不会注册——回滚/关停收敛都调不到 nnsc.Close，naming/config 客户端
+	// 及后台 goroutine 泄漏。放前面后 rollback 的 mgr.Shutdown（或进行中
+	// 关停的 PhaseFinal 收敛窗）仍会执行 Close。
+	mgr.AddInPhase(lifecycle.PhaseFinal, "nns-client", func(ctx context.Context) error {
+		return nnsc.Close(ctx)
+	}, 0)
+
 	// 2. 延迟注册后台任务（Port > 0 才有注册面）
 	if c.Port > 0 {
 		c.setRegisterState(&RegisterState{
@@ -269,15 +284,6 @@ func (c *NNSComponent) Init(ctx context.Context, app *bootstrap.App, mgr *lifecy
 			Since:   time.Now(),
 		})
 	}
-
-	// 3. 客户端关闭挂关停尾部：显式落 PhaseFinal 收尾窗（全部资源关闭与
-	// 后台排空之后——nns 客户端是注册中心的连接面，必须最后断）。资源表
-	// 并入 Manager 后（治理审计 §三-D4）不再经普通 mgr.Add 依赖注册时序的
-	// 隐式排位：NewApp 之后的 plain Add 落 PhaseDefault（drain 之后、资源
-	// 关闭之前），客户端过早断连会让尾部反注册/日志上报失去注册面。
-	mgr.AddInPhase(lifecycle.PhaseFinal, "nns-client", func(ctx context.Context) error {
-		return nnsc.Close(ctx)
-	}, 0)
 
 	return nil
 }
