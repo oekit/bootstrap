@@ -9,5 +9,5 @@ require (
 
 require (
 	github.com/oekit/core v0.25.0
-	github.com/oekit/pkg v0.88.0
+	github.com/oekit/pkg v0.88.1
 )
