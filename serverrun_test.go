@@ -36,6 +36,8 @@ func (f *fakeRunApp) Context() context.Context { return f.ctx }
 
 func (f *fakeRunApp) AddResource(string, func(context.Context) error) {}
 
+func (f *fakeRunApp) AddResourceTimeout(string, time.Duration, func(context.Context) error) {}
+
 func (f *fakeRunApp) GoBackground(name string, fn func(ctx context.Context)) {
 	f.mu.Lock()
 	f.bgName = name
