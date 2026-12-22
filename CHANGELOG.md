@@ -2,6 +2,10 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [nacos/v0.3.29] — 2026-12-23
+
+- fix(nacos): nns-client closer 提前注册到 PhaseFinal，Required 且关停竞态拒绝 TryGoBackground 时仍关闭 NNS 客户端
+
 ## [v0.9.2] — 2026-12-10
 
 - ci(governance): matrix_tools_ref 对齐最新判据 + 启用 CodeQL 定时扫描（oekit/oekit#388）（#377）; docs(api-compat): 补单源口径书引用（#376）

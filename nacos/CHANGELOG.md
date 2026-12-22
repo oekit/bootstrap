@@ -2,6 +2,10 @@
 
 由 oekit/bootstrap v0.3.0 拆分而来。
 
+## [v0.3.29] — 2026-12-23
+
+- 随本次 train 一并发布（只发嵌套模块，父模块本次不发版）
+
 ## [v0.3.28] — 2026-12-08
 
 - 依赖地板追平：github.com/oekit/nns v0.14.1 + github.com/oekit/nns/nacos v0.2.0 + github.com/oekit/pkg v0.73.0——修掉已发布产物地板过旧、与 nns v0.14.x 组合编译失败（nns v0.14.0 起 `ProviderFunc` 的 `sdkClosers` 升格 `[]func() error`，而 nns/nacos v0.1.0 仍是旧签名 `[]func()` ⇒ 下游 `go get` 该组合直接编译不过）（matrix-tools#406）
