@@ -7,7 +7,7 @@ require (
 	github.com/oekit/core v0.25.0
 	github.com/oekit/logx v0.19.0
 	github.com/oekit/metrics v0.8.0
-	github.com/oekit/pkg v0.89.1
+	github.com/oekit/pkg v0.90.0
 	github.com/oekit/tracing v0.11.0
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
