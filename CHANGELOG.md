@@ -2,6 +2,12 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [v0.9.3] — 2026-12-26
+
+- RunServerCore 探活协程内联 recover+日志+RequestShutdown（#423）
+
+关联问题单：bootstrap#423。
+
 ## [nacos/v0.3.29] — 2026-12-23
 
 - fix(nacos): nns-client closer 提前注册到 PhaseFinal，Required 且关停竞态拒绝 TryGoBackground 时仍关闭 NNS 客户端
