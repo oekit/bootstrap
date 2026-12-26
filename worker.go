@@ -23,6 +23,13 @@ var ErrManagerClosed = errors.New("worker: manager closed")
 // 兜住后表现为：wg 计数平衡、调用方无报错、任务从未运行且无日志。
 var ErrInvalidInterval = errors.New("worker: ticker interval must be > 0")
 
+// ErrNilTask 在 AddTicker/AddOnce 的 fn == nil 时返回（#428）：
+// nil 回调是装配期编程错误，入口即 fail-fast 拒绝注册——此前照常
+// wg.Add(1) 并起 goroutine，每个 tick 对 nil 函数值调用 panic 被收编成
+// 一条 ERROR（AddTicker 每轮重复炸）或只打一条 panic 日志后什么也不做
+// （AddOnce），调用方却拿到 nil error 以为注册成功。
+var ErrNilTask = errors.New("worker: nil task function")
+
 // WorkerManager 管理一组周期性后台任务。
 //
 // 用法：
@@ -57,6 +64,8 @@ func NewWorkerManager(ctx context.Context) *WorkerManager {
 //
 // 语义：
 //   - interval 必须为正：非正值直接拒绝注册并返回 ErrInvalidInterval（#101）。
+//   - fn 必须非 nil：nil 回调在入口拒绝并返回 ErrNilTask（#428），
+//     不增加 wg 计数、不启动 goroutine。
 //   - 间隔是**完成驱动**的（#98）：下一轮在上一轮 fn 返回后再等 interval。
 //     fn 耗时超过 interval 时堆积的滴答被丢弃，不会背靠背补跑（旧实现的
 //     ticker 通道缓冲 1，fn 返回时压着一枚堆积滴答，会立即再执行一轮——
@@ -75,6 +84,10 @@ func (w *WorkerManager) AddTicker(name string, interval time.Duration, fn func(c
 		logger.Error("worker ticker registration rejected: interval must be > 0",
 			"task", name, "interval", interval.String())
 		return fmt.Errorf("%w: ticker %q got %s", ErrInvalidInterval, name, interval)
+	}
+	if fn == nil {
+		logger.Error("worker ticker registration rejected: nil fn", "task", name)
+		return fmt.Errorf("%w: ticker %q got nil fn", ErrNilTask, name)
 	}
 
 	w.wg.Add(1)
@@ -105,6 +118,8 @@ func (w *WorkerManager) AddTicker(name string, interval time.Duration, fn func(c
 // AddOnce 注册一个一次性任务，在后台执行。
 // 已 Close 后注册被拒绝并返回 ErrManagerClosed、打 Warn 日志（#103）——
 // 不再静默吞掉。
+// fn == nil 在入口拒绝并返回 ErrNilTask（#428），不增加 wg 计数、不启动
+// goroutine——此前注册返回成功，任务只打一条 panic 日志后什么也不做。
 // fn panic 被就地收编为带 task 字段的 ERROR 日志（与 AddTicker 同口径，
 // 单源 runTaskPanicContained，#256）——此前 panic 直落 async.GoSafe 出口的
 // 全局 handler，日志不带任务标识，同一 WorkerManager 两个注册入口的留痕
@@ -115,6 +130,10 @@ func (w *WorkerManager) AddOnce(name string, fn func(ctx context.Context)) error
 	if w.closed {
 		logger.Warn("worker manager closed, once task registration dropped", "task", name)
 		return fmt.Errorf("%w: once task %q registration dropped", ErrManagerClosed, name)
+	}
+	if fn == nil {
+		logger.Error("worker once task registration rejected: nil fn", "task", name)
+		return fmt.Errorf("%w: once task %q got nil fn", ErrNilTask, name)
 	}
 
 	w.wg.Add(1)
