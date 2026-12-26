@@ -330,3 +330,50 @@ func TestWorkerManager_WaitTimeout_DrainsFiniteTasks(t *testing.T) {
 		t.Fatal("d<=0 应走无限等待路径并在计数清零后立即返回 true（#210）")
 	}
 }
+
+// TestWorkerManager_AddRejectsNilFn 钉住 #428：AddTicker/AddOnce 对 nil fn
+// 必须在注册入口 fail-fast 拒绝（Return ErrNilTask），不增加 wg 计数也不启动
+// goroutine——此前照常注册并返回 nil，AddTicker 每个 tick panic 一次被收编成
+// ERROR，AddOnce 只打一条 panic 日志后什么也不做，调用方却以为注册成功。
+func TestWorkerManager_AddRejectsNilFn(t *testing.T) {
+	cases := []struct {
+		name string
+		add  func(wm *WorkerManager) error
+	}{
+		{
+			name: "AddTicker",
+			add:  func(wm *WorkerManager) error { return wm.AddTicker("nil-ticker", time.Hour, nil) },
+		},
+		{
+			name: "AddOnce",
+			add:  func(wm *WorkerManager) error { return wm.AddOnce("nil-once", nil) },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wm := NewWorkerManager(context.Background())
+			defer wm.Close(context.Background())
+
+			// 先挂一个阻塞任务让 wg 计数 ≥1；nil 注册被拒后放行存量，
+			// WaitTimeout 必须能在预算内清零——若被拒路径仍 wg.Add(1) 并
+			// 起了 goroutine（旧实现 AddTicker 的常驻周期协程），等待会超时。
+			release := make(chan struct{})
+			if err := wm.AddOnce("blocker", func(context.Context) { <-release }); err != nil {
+				t.Fatalf("AddOnce blocker: %v", err)
+			}
+
+			err := tc.add(wm)
+			if err == nil {
+				t.Fatal("nil fn 必须返回非 nil error（#428）")
+			}
+			if !errors.Is(err, ErrNilTask) {
+				t.Fatalf("nil fn 应返回 ErrNilTask, got %v", err)
+			}
+
+			close(release)
+			if !wm.WaitTimeout(2 * time.Second) {
+				t.Fatal("nil fn 注册被拒后仍有残留任务：疑似增加了 wg 计数或启动了 goroutine（#428）")
+			}
+		})
+	}
+}
