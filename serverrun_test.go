@@ -347,6 +347,30 @@ func TestRunServerCore_ProbeFailureRequestsShutdown(t *testing.T) {
 	close(f.release)
 }
 
+// TestRunServerCore_ProbePanicRequestsShutdown 钉住探活 panic 分支（#423）：
+// Probe panic 被内联 recover 收编为 Error 日志（文案键 "<Component> ready
+// probe panicked, requesting shutdown"，带 name/panic/stack）+ RequestShutdown，
+// 与 Run panic 同等按启动失败处置，不落 async.GoSafe 全局出口。
+func TestRunServerCore_ProbePanicRequestsShutdown(t *testing.T) {
+	f := newSrunFixture(t)
+	spec := f.spec(func(s *ServerRunSpec) {
+		s.Probe = func(ctx context.Context, probeTimeout time.Duration) error {
+			f.probeCalls.Add(1)
+			panic("simulated ready probe panic")
+		}
+	})
+	RunServerCore(f.app, spec)
+
+	waitForCondition(t, 2*time.Second, "probe panic path did not request shutdown", func() bool {
+		return f.app.shutdowns.Load() > 0
+	})
+	if !f.cap.find(slog.LevelError, "srv ready probe panicked, requesting shutdown") {
+		t.Fatal("missing ERROR record with the canonical probe-panic message")
+	}
+	<-f.runCalled
+	close(f.release)
+}
+
 // TestRunServerCore_ProbeTimeoutNormalized 钉住超时归一单源（骨架替代 hertz
 // probeTimeoutOrDefault / kitex ReadyProbe 自归一两份平行）：0/缺省下发
 // lifecycle.DefaultProbeTimeout（5s）；负值不会走到探活面（宿主映射为

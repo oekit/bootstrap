@@ -74,6 +74,8 @@ type ServerRunSpec struct {
 	// probeTimeout 是骨架归一后的总超时。返回值三分叉由骨架处置：nil 直接
 	// return；errors.Is(err, lifecycle.ErrProbeAborted) 记 Info 不关机（#48
 	// 正常关停是预期路径）；其他 error 记 Error 并 RequestShutdown（启动失败）。
+	// panic 与 Run 同等处置（#423）：内联 recover → Error 日志（含 panic 值与栈）
+	// + RequestShutdown，避免探活 panic 后进程继续对外服务而就绪门永不建立。
 	// OnReady != nil 且未禁用探活时必填。
 	Probe func(ctx context.Context, probeTimeout time.Duration) error
 
@@ -114,7 +116,9 @@ type ServerRunSpec struct {
 //     监听端口在 Run 内部才绑定，串行先探活必然 connection refused ⇒ 探活
 //     必超时 ⇒ server 根本不会启动）。探活协程按 Probe 返回值三分叉：
 //     nil → return；ErrProbeAborted → Info（正常关停，不请求关机，#48）；
-//     其他 → Error + RequestShutdown（启动失败）；
+//     其他 → Error + RequestShutdown（启动失败）；探活 panic 内联 recover →
+//     Error 日志 + RequestShutdown（与 Run panic 同一「启动失败处置」纪律，
+//     #423）；
 //     e. Run() 返回非 nil error → Error 日志 + RequestShutdown。
 //
 // ctx 口径：OnReady（禁用分支）与 probeCtx 都派生自 app.Context()——回调与
@@ -173,6 +177,17 @@ func RunServerCore(app lifecycle.App, spec ServerRunSpec) {
 			probeCtx, cancelProbe := context.WithCancel(app.Context())
 			defer cancelProbe()
 			async.GoSafe(func() {
+				// 探活 panic 与 Run panic 同等处置（#423）：不落 async.GoSafe
+				// 的全局出口，而是带 name/stack 记 Error 并请求关机——否则
+				// 进程继续对外服务而就绪门永不建立，正是 Run 分支注释点名要
+				// 避免的「假活」。
+				defer func() {
+					if r := recover(); r != nil {
+						spec.Log.Error(spec.Component+" ready probe panicked, requesting shutdown",
+							"name", spec.Name, "panic", r, "stack", string(debug.Stack()))
+						app.RequestShutdown()
+					}
+				}()
 				err := spec.Probe(probeCtx, spec.probeTimeoutOrDefault())
 				if err == nil {
 					return
