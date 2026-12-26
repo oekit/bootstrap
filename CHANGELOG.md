@@ -2,6 +2,12 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [v0.9.4] — 2026-12-26
+
+- WorkerManager.AddTicker/AddOnce 入口拒绝 nil fn 并返回哨兵 ErrNilTask，避免周期任务每 tick panic 被收编成 ERROR（#428）
+
+关联问题单：bootstrap#428。
+
 ## [v0.9.3] — 2026-12-26
 
 - RunServerCore 探活协程内联 recover+日志+RequestShutdown（#423）
