@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/pkg/contextx"
 )
 
 // ErrManagerClosed 在 WorkerManager 已 Close 后注册任务（AddTicker/AddOnce）
@@ -55,6 +56,10 @@ type WorkerManager struct {
 // NewWorkerManager 创建后台任务管理器。
 // ctx 取消或 Close() 调用时所有任务自动退出。
 func NewWorkerManager(ctx context.Context) *WorkerManager {
+	// nil ctx 兜底归一（bootstrap#451）：构造期 context.WithCancel(ctx) 传 nil
+	// 直接 panic「cannot create context from nil parent」，导出入口不应因
+	// nil ctx 崩溃——与仓内同族入口口径一致，nil 归一为 Background。
+	ctx = contextx.OrBackground(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	return &WorkerManager{ctx: ctx, cancel: cancel}
 }
