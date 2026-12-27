@@ -2,6 +2,12 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [v0.9.5] — 2026-12-28
+
+- fix: healthz.Handle 与 NewWorkerManager 对 nil ctx 兜底归一（#435）
+
+关联问题单：bootstrap#435。
+
 ## [v0.9.4] — 2026-12-26
 
 - WorkerManager.AddTicker/AddOnce 入口拒绝 nil fn 并返回哨兵 ErrNilTask，避免周期任务每 tick panic 被收编成 ERROR（#428）
