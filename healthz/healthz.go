@@ -77,6 +77,7 @@ import (
 	"time"
 
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/pkg/contextx"
 	pkgerrors "github.com/oekit/pkg/errors"
 )
 
@@ -208,6 +209,10 @@ type Result struct {
 // liveness/readiness 探测(2026-09-05 复审修复)。超时到点时**结果已就绪**
 // 的 check 不会被误记成 timeout(收集段超时退出后先非阻塞排空通道,#254)。
 func Handle(ctx context.Context) (int, string) {
+	// nil ctx 兜底归一（bootstrap#451）：下面 context.WithTimeoutCause(ctx, ...)
+	// 传 nil 直接 panic「cannot create context from nil parent」，健康探针
+	// 入口不应因 nil ctx 崩溃——与仓内同族入口口径一致，nil 归一为 Background。
+	ctx = contextx.OrBackground(ctx)
 	if global.closed.Load() {
 		body, _ := json.Marshal(Result{Status: StatusUnhealthy, Closed: true})
 		return 503, string(body)
