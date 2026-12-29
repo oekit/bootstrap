@@ -76,7 +76,8 @@ type ServerRunSpec struct {
 	// 正常关停是预期路径）；其他 error 记 Error 并 RequestShutdown（启动失败）。
 	// panic 与 Run 同等处置（#423）：内联 recover → Error 日志（含 panic 值与栈）
 	// + RequestShutdown，避免探活 panic 后进程继续对外服务而就绪门永不建立。
-	// OnReady != nil 且未禁用探活时必填。
+	// OnReady != nil 且未禁用探活时必填——缺失在 RunServerCore 入口 fail-fast
+	// panic（#441），不静默跳过探活面。
 	Probe func(ctx context.Context, probeTimeout time.Duration) error
 
 	// BeforeProbe 在探活协程 spawn 之前、同一后台 goroutine 内调用（可 nil）：
@@ -109,7 +110,8 @@ type ServerRunSpec struct {
 //     b. recover defer：panic → Error 日志（含 panic 值与栈）→ RequestShutdown；
 //     c. !ProbeDisabledBeforeBackground 的禁用探活分支：Info 日志 + 同步回调
 //     OnReady（ctx = app 根 ctx）——panic 由 b 的 recover 收编；
-//     d. 探活面（OnReady != nil && !ProbeDisabled && Probe != nil）：
+//     d. 探活面（OnReady != nil && !ProbeDisabled；Probe == nil 已在入口
+//     fail-fast，此处恒非 nil）：
 //     BeforeProbe（有配置时）返回 false 即中止（探活与 Run 都不执行）；
 //     否则派生 probeCtx（app 根 ctx 的子 ctx，退出即取消）并 async.GoSafe
 //     起探活协程——探活必须与 server 启动并发（hertz #43 / kitex #38：
@@ -124,15 +126,23 @@ type ServerRunSpec struct {
 // ctx 口径：OnReady（禁用分支）与 probeCtx 都派生自 app.Context()——回调与
 // 探活的生命周期跟随 app 而非探活协程，与收编前两侧一致。
 //
-// 构造期 fail-fast（仓红线）：Run / Log 为 nil 直接 panic——这是骨架直接消费方
-// 的编程错误；hertz/kitex 的 RunServer 恒传 h.Run/svr.Run 与自持 logger，公开
-// API 面不受影响。
+// 构造期 fail-fast（仓红线）：Run / Log 为 nil 直接 panic；OnReady != nil 且
+// !ProbeDisabled 而 Probe == nil 同样 panic（#441：配置缺失不再静默跳过探活与
+// 就绪回调）——这是骨架直接消费方的编程错误；hertz/kitex 的 RunServer 恒传
+// h.Run/svr.Run 与自持 logger、配了 OnReady 必有探活体，公开 API 面不受影响。
 func RunServerCore(app lifecycle.App, spec ServerRunSpec) {
 	if spec.Run == nil {
 		panic("bootstrap: ServerRunSpec.Run is required")
 	}
 	if spec.Log == nil {
 		panic("bootstrap: ServerRunSpec.Log is required")
+	}
+	// 探活配置完整性 fail-fast（#441）：OnReady 非空且未显式禁用探活时 Probe 必填
+	// （见 Probe 字段 godoc）——缺失属骨架直接消费方的编程错误，与 Run / Log nil
+	// 同等在入口 panic。否则禁用分支与探活分支都不命中，整条探活面与 OnReady 被
+	// 静默跳过、server 照常对外服务（就绪门永不建立、零信号，即「假活」）。
+	if spec.OnReady != nil && !spec.ProbeDisabled && spec.Probe == nil {
+		panic("bootstrap: ServerRunSpec.Probe is required when OnReady is set and probe is not disabled")
 	}
 
 	// 禁用探活 → Run 前同步回调 OnReady（hertz 契约位：GoBackground 注册前，
