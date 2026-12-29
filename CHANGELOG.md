@@ -2,6 +2,12 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [v0.9.6] — 2026-12-29
+
+- RunServerCore 在 OnReady 非空、探活未禁用而 Probe 为 nil 时构造期 fail-fast（#441）
+
+关联问题单：bootstrap#441。
+
 ## [v0.9.5] — 2026-12-28
 
 - fix: healthz.Handle 与 NewWorkerManager 对 nil ctx 兜底归一（#435）
