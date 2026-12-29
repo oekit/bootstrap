@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -594,6 +595,175 @@ func TestRunServerCore_ExitBackgroundRunsAfterRecover(t *testing.T) {
 		order := f.app.snapshot()
 		return len(order) >= 3 && order[1] == "shutdown" && order[2] == "exitBackground"
 	})
+}
+
+// TestRunServerCore_SpecMatrix_FailFastAndBranching 表驱动钉住 OnReady 空/非空 ×
+// ProbeDisabled true/false × Probe nil/非 nil 全 8 组合（#441）：
+//   - OnReady != nil 且探活未禁用而 Probe == nil 是配置缺失，入口 fail-fast
+//     panic（与 Run / Log nil 同一构造期纪律）——不再静默跳过整条探活面与
+//     OnReady（旧实现会照常 Run、零探活、零回调、无关机，正是「假活」）；
+//   - OnReady == nil 时探活面整体不存在：Probe 有无、探活禁否都不 spawn、不回调；
+//   - ProbeDisabled 时 OnReady 由骨架同步回调（不走 Probe），Probe 有无均不 spawn；
+//   - OnReady != nil 且探活未禁用且 Probe != nil 时探活协程 spawn 且 Run 照常。
+func TestRunServerCore_SpecMatrix_FailFastAndBranching(t *testing.T) {
+	type want struct {
+		panicSubstr string // 非空 ⇒ 入口 fail-fast panic 且 panic 值含该子串
+		probeCalls  int64  // 探活协程调用次数
+		readyCalls  int64  // OnReady 调用次数
+		runCalled   bool   // Run 是否执行（非 fail-fast 组合恒 true）
+	}
+	cases := []struct {
+		name          string
+		hasOnReady    bool
+		probeDisabled bool
+		hasProbe      bool
+		want          want
+	}{
+		{
+			name: "no OnReady / probe enabled / nil Probe -> idle",
+			want: want{runCalled: true},
+		},
+		{
+			name:     "no OnReady / probe enabled / non-nil Probe -> probe surface absent",
+			hasProbe: true,
+			want:     want{runCalled: true},
+		},
+		{
+			name:          "no OnReady / probe disabled / nil Probe -> idle",
+			probeDisabled: true,
+			want:          want{runCalled: true},
+		},
+		{
+			name:          "no OnReady / probe disabled / non-nil Probe -> probe ignored",
+			probeDisabled: true,
+			hasProbe:      true,
+			want:          want{runCalled: true},
+		},
+		{
+			name:          "OnReady / probe enabled / nil Probe -> fail-fast panic",
+			hasOnReady:    true,
+			probeDisabled: false,
+			hasProbe:      false,
+			want:          want{panicSubstr: "bootstrap: ServerRunSpec.Probe is required"},
+		},
+		{
+			name:       "OnReady / probe enabled / non-nil Probe -> probe spawns and calls OnReady",
+			hasOnReady: true,
+			hasProbe:   true,
+			want:       want{probeCalls: 1, readyCalls: 1, runCalled: true},
+		},
+		{
+			name:          "OnReady / probe disabled / nil Probe -> sync OnReady, no probe",
+			hasOnReady:    true,
+			probeDisabled: true,
+			want:          want{readyCalls: 1, runCalled: true},
+		},
+		{
+			name:          "OnReady / probe disabled / non-nil Probe -> sync OnReady, probe ignored",
+			hasOnReady:    true,
+			probeDisabled: true,
+			hasProbe:      true,
+			want:          want{readyCalls: 1, runCalled: true},
+		},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSrunFixture(t)
+			released := false
+			release := func() {
+				if !released {
+					released = true
+					close(f.release)
+				}
+			}
+			defer release()
+
+			var onReady func(context.Context)
+			if tc.hasOnReady {
+				onReady = func(ctx context.Context) {
+					f.readyCalls.Add(1)
+					f.app.log("onReady")
+				}
+			}
+			spec := f.spec(func(s *ServerRunSpec) {
+				s.OnReady = onReady
+				s.ProbeDisabled = tc.probeDisabled
+				if tc.probeDisabled {
+					s.ProbeDisabledMsg = "srv ready (probe disabled, firing before Run)"
+					s.ProbeDisabledBeforeBackground = false
+				}
+				if tc.hasProbe {
+					s.Probe = func(ctx context.Context, probeTimeout time.Duration) error {
+						f.probeCalls.Add(1)
+						if onReady != nil {
+							onReady(ctx)
+						}
+						return nil
+					}
+				} else {
+					s.Probe = nil
+				}
+				s.Run = func() error {
+					f.app.log("run")
+					select {
+					case <-f.runCalled:
+					default:
+						close(f.runCalled)
+					}
+					<-f.release
+					return nil
+				}
+			})
+
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				RunServerCore(f.app, spec)
+			}()
+
+			if tc.want.panicSubstr != "" {
+				if recovered == nil {
+					t.Fatalf("OnReady set with probe enabled but Probe nil must fail fast at construction; got no panic")
+				}
+				if got := fmt.Sprint(recovered); !strings.Contains(got, tc.want.panicSubstr) {
+					t.Fatalf("fail-fast panic = %q, want substring %q", got, tc.want.panicSubstr)
+				}
+				time.Sleep(100 * time.Millisecond)
+				select {
+				case <-f.runCalled:
+					t.Fatal("Run must not execute after fail-fast panic")
+				default:
+				}
+				if got := f.probeCalls.Load(); got != 0 {
+					t.Fatalf("probe called %d times after fail-fast, want 0", got)
+				}
+				if got := f.app.shutdowns.Load(); got != 0 {
+					t.Fatalf("fail-fast at entry must not request shutdown, got %d", got)
+				}
+				return
+			}
+			if recovered != nil {
+				t.Fatalf("unexpected panic from RunServerCore: %v", recovered)
+			}
+
+			<-f.runCalled
+			release()
+			waitForCondition(t, 2*time.Second, "matrix case did not converge", func() bool {
+				return f.probeCalls.Load() == tc.want.probeCalls && f.readyCalls.Load() == tc.want.readyCalls
+			})
+			time.Sleep(100 * time.Millisecond)
+			if got := f.probeCalls.Load(); got != tc.want.probeCalls {
+				t.Fatalf("probe calls = %d, want %d", got, tc.want.probeCalls)
+			}
+			if got := f.readyCalls.Load(); got != tc.want.readyCalls {
+				t.Fatalf("OnReady calls = %d, want %d", got, tc.want.readyCalls)
+			}
+			if got := f.app.shutdowns.Load(); got != 0 {
+				t.Fatalf("matrix case must not request shutdown, got %d", got)
+			}
+		})
+	}
 }
 
 // TestRunServerCore_NilSpecFieldsPanics 钉住构造期 fail-fast（仓红线）：Run /
