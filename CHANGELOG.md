@@ -2,6 +2,14 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [nacos/v0.3.30] — 2027-01-01
+
+- 父模块地板随 bootstrap v0.9.7 同 train 升版（obs：v0.9.1 → v0.9.7；nacos：v0.9.2 → v0.9.7）；obs：传播器注释对齐 tracing v0.7.0 缺省组合（#385）与上游依赖升级（prometheus/client_golang v1.25.0、prometheus/common v0.74.0、grpc-gateway v2.35.0 等）；nacos：矩阵依赖地板对齐（registry/nacos v0.4.3、registry/nacosimpl v0.3.9、nns v0.19.2）；无 API 变更
+
+## [obs/v0.2.30] — 2027-01-01
+
+- 父模块地板随 bootstrap v0.9.7 同 train 升版（obs：v0.9.1 → v0.9.7；nacos：v0.9.2 → v0.9.7）；obs：传播器注释对齐 tracing v0.7.0 缺省组合（#385）与上游依赖升级（prometheus/client_golang v1.25.0、prometheus/common v0.74.0、grpc-gateway v2.35.0 等）；nacos：矩阵依赖地板对齐（registry/nacos v0.4.3、registry/nacosimpl v0.3.9、nns v0.19.2）；无 API 变更
+
 ## [v0.9.7] — 2027-01-01
 
 - 矩阵依赖地板对齐：concurrency v0.55.5 → v0.55.8、core v0.25.5 → v0.25.6、logx v0.20.0 → v0.20.2、pkg v0.94.0 → v0.94.4；无 API 变更
