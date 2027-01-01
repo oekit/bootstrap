@@ -2,6 +2,10 @@
 
 由 oekit/bootstrap v0.3.0 拆分而来。
 
+## [v0.2.30] — 2027-01-01
+
+- 随本次 train 一并发布（只发嵌套模块，父模块本次不发版）
+
 ## [v0.2.29] — 2026-12-10
 
 - 跟随 bootstrap v0.9.2 发版（release_train 嵌套 train）
