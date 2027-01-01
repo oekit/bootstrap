@@ -2,6 +2,10 @@
 
 所有 notable 变更记录如下。格式参考 [Keep a Changelog](https://keepachangelog.com/)。
 
+## [v0.9.7] — 2027-01-01
+
+- 矩阵依赖地板对齐：concurrency v0.55.5 → v0.55.8、core v0.25.5 → v0.25.6、logx v0.20.0 → v0.20.2、pkg v0.94.0 → v0.94.4；无 API 变更
+
 ## [v0.9.6] — 2026-12-29
 
 - RunServerCore 在 OnReady 非空、探活未禁用而 Probe 为 nil 时构造期 fail-fast（#441）
